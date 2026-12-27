@@ -40,7 +40,7 @@ namespace rotk
     namespace
     {
         constexpr uint32_t kDrawState = kGp - 0x7af0; // -> DS (rotk_2d.cpp)
-        constexpr uint32_t kDsAlpha = 0x6e0, kDsZbuf = 0x700, kDsTest = 0x720, kDsFrame = 0x730, kDsTime = 0xb10, kDsBias = 0xb14,
+        constexpr uint32_t kDsAlpha = 0x6e0, kDsZbuf = 0x700, kDsTest = 0x720, kDsFrame = 0x730, kDsTex0 = 0x780, kDsTime = 0xb10, kDsBias = 0xb14,
                            kDsFogK = 0xb2c, kDsWeights = 0xbac, kDsFogColour = 0xcf0;
         constexpr uint32_t kContext = kGp - 0x7abc; // -> -> RC
         // The skin context G (set by 0x17c290; the character E = G - 0x1a0): +0 the light, ten order-2 coefficients of 16
@@ -1978,6 +1978,79 @@ namespace rotk
                 drawGlow(rdram, s, half);
         }
 
+        // ---- Dynamic models: strips the game writes each frame (the weapons' trails, 0x20a880 / 0x20c490) ----------------
+        // 0x14a330(model, description, reset) turns arrays into a packet, 0x14a1d0(model) draws it with the object's matrix and
+        // the draw state. description: +0 u16 strips (or indices, when +4 is null), +4 -> the strips {u8 kind: 0 a strip, 1 a
+        // list; u16 first, u16 count}, +8 -> u16 indices, +0xc -> positions (float4), +0x10 -> colours (RGBA, 0x80 = 1.0),
+        // +0x14 -> texture coordinates (s16 x 2, 4096 = 1.0). model: +8 -> its packet, the same address at both ends.
+        std::unordered_map<uint32_t, std::vector<bozo::render::Vertex>> g_models; // by packet
+        void buildModel(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t ra = ctx->r[31].uw[0], model = ctx->r[4].uw[0], d = ctx->r[5].uw[0], reset = ctx->r[6].uw[0];
+            const uint32_t parts = read16(rdram, d), strips = read32(rdram, d + 4), indices = read32(rdram, d + 8),
+                           positions = read32(rdram, d + 0xc), colours = read32(rdram, d + 0x10), sts = read32(rdram, d + 0x14);
+            std::vector<bozo::render::Vertex> out;
+            const auto vertex = [&](uint32_t index)
+            {
+                const uint32_t i = read16(rdram, index), st = sts ? read32(rdram, sts + i * 4) : 0;
+                bozo::render::Vertex v;
+                v.x = readFloat(rdram, positions + i * 16);
+                v.y = readFloat(rdram, positions + i * 16 + 4);
+                v.z = readFloat(rdram, positions + i * 16 + 8);
+                v.u = static_cast<float>(static_cast<int16_t>(st & 0xffffu)) / 4096.0f;
+                v.v = static_cast<float>(static_cast<int16_t>(st >> 16)) / 4096.0f;
+                v.rgba = colours ? read32(rdram, colours + i * 4) : 0x80808080u;
+                return v;
+            };
+            const auto part = [&](uint32_t kind, uint32_t first, uint32_t n)
+            {
+                for (uint32_t v = 2; v < n && n < 0x4000u; v += kind == 1u ? 3 : 1)
+                    for (uint32_t k = 0; k < 3; ++k)
+                        out.push_back(vertex(indices + (first + v - 2 + k) * 2));
+            };
+            if (strips)
+                for (uint32_t p = 0; p < parts; ++p)
+                    part(rdram[(strips + p * 6) & kMask], read16(rdram, strips + p * 6 + 2), read16(rdram, strips + p * 6 + 4));
+            else
+                part(0, 0, parts);
+            func_0x14a330(rdram, ctx, rt);
+            ctx->pc = ra;
+            auto &kept = g_models[read32(rdram, model + 8)];
+            if (reset)
+                kept.clear();
+            kept.insert(kept.end(), out.begin(), out.end());
+        }
+
+        void drawModel(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t ra = ctx->r[31].uw[0], model = ctx->r[4].uw[0];
+            func_0x14a1d0(rdram, ctx, rt);
+            ctx->pc = ra;
+            const auto it = g_models.find(read32(rdram, model + 8));
+            if (it == g_models.end() || it->second.empty() || !intoFrame(rdram))
+                return;
+            const uint32_t ds = read32(rdram, kDrawState), rc = renderContext(rdram);
+            const uint64_t tex0 = read64(rdram, ds + kDsTex0), test = read64(rdram, ds + kDsTest);
+            float screen[16];
+            for (uint32_t i = 0; i < 16; ++i)
+                screen[i] = readFloat(rdram, rc + 0x2e0 + i * 4);
+            const auto texture = placedTexture(tex0);
+            if (!texture && traceLevel() >= 1)
+                std::printf("[rotk:3d] frame %u: a dynamic model's texture at TBP0 %x is missing\n", frame(rdram), static_cast<uint32_t>(tex0 & 0x3fffu));
+            bozo::render::Material material;
+            material.textured = texture != nullptr;
+            if (texture)
+                material.tex0 = texture->key;
+            material.textureAlpha = ((tex0 >> 34) & 1u) != 0;
+            material.textureFunction = static_cast<bozo::render::Material::TextureFunction>((tex0 >> 35) & 3u);
+            gsBlend(material, read64(rdram, ds + kDsAlpha));
+            material.depthTest = ((test >> 17) & 3u) >= 2u;
+            material.depthWrite = false;
+            std::vector<bozo::render::Vertex> triangles = it->second;
+            clipToDepthRange(triangles, screen);
+            queueDraw(material, screen, triangles.data(), static_cast<uint32_t>(triangles.size()), texture);
+        }
+
         // ---- The overrides -----------------------------------------------------------------------------------------------
         // A static node's render, instance = node + 0x24. The game's own first: it sets the draw state (types 4 and 5: the
         // blending, the animation's time and weights) and builds a packet nobody sends.
@@ -2049,6 +2122,7 @@ namespace rotk
         if (archive.loading())
         {
             forgetMeshes();
+            g_models.clear();
             g_shadowCount = 0;
         }
     }
@@ -2063,6 +2137,8 @@ namespace rotk
         registry.registerFunction(0x14aab0, staticRender<func_0x14aab0>); // 5
         registry.registerFunction(0x149410, staticRender<func_0x149410>); // 8
         registry.registerFunction(0x1491e0, glowRender);
+        registry.registerFunction(0x14a330, buildModel);
+        registry.registerFunction(0x14a1d0, drawModel);
         registry.registerFunction(0x17c960, skinRender);
         registry.registerFunction(0x184520, shadowRender);
         registry.registerFunction(0x202660, shadowLayer);
