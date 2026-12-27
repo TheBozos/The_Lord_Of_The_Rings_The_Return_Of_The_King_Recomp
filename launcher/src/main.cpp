@@ -1461,9 +1461,11 @@ static void drawMaintenance(App &app, float inner)
     if (row(L("Change disc image", "Changer d'image disque"), L("Use another copy of your disc.", "Utiliser une autre copie de votre disque."),
             !app.building))
         app.pickDisc();
-    std::string saves = std::string(L("Memory cards and settings: ", "Cartes mémoire et réglages : ")) + app.p.user;
+    // The memory cards: SDL's folder for the game (rotk_main.cpp), beside the settings' one. Made by the first game run.
+    const std::string cards = plat::str(plat::path(app.p.user).parent_path() / "TheBozos" / "The Return of the King");
+    const std::string saves = std::string(L("Memory cards: ", "Cartes mémoire : ")) + cards;
     if (row(L("Open saves folder", "Dossier des sauvegardes"), saves.c_str(), true))
-        plat::open(app.p.user);
+        plat::open(exists(cards) ? cards : app.p.user);
     if (row(L("Open game logs", "Journaux du jeu"), L("What the game wrote, and crash reports.", "Ce que le jeu a écrit, et les rapports de plantage."),
             true))
         plat::open(exists(app.p.logs) ? app.p.logs : app.p.user);

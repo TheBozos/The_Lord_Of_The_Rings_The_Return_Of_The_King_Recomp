@@ -1191,7 +1191,7 @@ def linux_download_lines(archive, digest):
         '   The launcher names the packages for Fedora, Arch and openSUSE when one is missing.',
         '3. `tar xzf %s`, then run `%s/%s`, select your disc image, **Prepare the game**, **Play**.'
         % (archive, TOP, LINUX_LAUNCHER), '',
-        'Saves and settings are in `~/.local/share/tlotr-rotk-recomp`.', '']
+        'Saves are in `~/.local/share/TheBozos/The Return of the King`, settings in `~/.local/share/tlotr-rotk-recomp`.', '']
 
 
 LINUX_APT = ('sudo apt install build-essential cmake ninja-build pkg-config python3 libavcodec-dev libavutil-dev '
@@ -1386,8 +1386,9 @@ In the game
   A gamepad works as the PS2 pad; its middle button opens the settings.
 
 Your saves and settings
-  The game's own saves (its memory cards): %APPDATA%\\TheBozos\\The Return of the King.
-  Settings, save states and screenshots: %APPDATA%\\The_Lord_Of_The_Rings_The_Return_Of_The_King_Recomp (the launcher's Maintenance tab opens it).
+  The game's own saves (its memory cards): %APPDATA%\\TheBozos\\The Return of the King
+  (the launcher's Maintenance tab opens it).
+  Settings, save states and screenshots: %APPDATA%\\The_Lord_Of_The_Rings_The_Return_Of_The_King_Recomp.
   They stay when you update.
 
 Updates
@@ -1438,8 +1439,9 @@ En jeu
   Une manette fonctionne comme celle de la PS2 ; son bouton central ouvre les réglages.
 
 Vos sauvegardes et réglages
-  Les sauvegardes du jeu (ses cartes mémoire) : %APPDATA%\\TheBozos\\The Return of the King.
-  Réglages, sauvegardes d'état et captures : %APPDATA%\\The_Lord_Of_The_Rings_The_Return_Of_The_King_Recomp (l'onglet Maintenance du lanceur l'ouvre).
+  Les sauvegardes du jeu (ses cartes mémoire) : %APPDATA%\\TheBozos\\The Return of the King
+  (l'onglet Maintenance du lanceur l'ouvre).
+  Réglages, sauvegardes d'état et captures : %APPDATA%\\The_Lord_Of_The_Rings_The_Return_Of_The_King_Recomp.
   Ils restent lors d'une mise à jour.
 
 Mises à jour
@@ -1513,8 +1515,9 @@ Install
   game/play_rotk.sh.
 
 Your saves and settings
-  The game's own saves (its memory cards): ~/.local/share/TheBozos/The Return of the King.
-  Settings: ~/.local/share/tlotr-rotk-recomp (the launcher's Maintenance tab opens it). Both stay when you update.
+  The game's own saves (its memory cards): ~/.local/share/TheBozos/The Return of the King (the launcher's Maintenance
+  tab opens it).
+  Settings: ~/.local/share/tlotr-rotk-recomp. Both stay when you update.
 
 Updates
   The launcher tells you when a new version is out, and its Update button installs it. Or extract the new archive
