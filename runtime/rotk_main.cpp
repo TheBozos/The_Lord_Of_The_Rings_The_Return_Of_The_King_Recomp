@@ -65,7 +65,7 @@ int main(int argc, char **argv)
     windowOptions.height = 720;
 #endif
     options.frames = window ? 0 : 600;
-    std::string dumpRam;
+    std::string dumpRam, recordAudio; // --record-audio FILE: the mixed sound, raw 16-bit stereo at 48 kHz, for tests
     int level = -1, player = -1; // --level 0..17, --player 0..8: a test's first level (rotk_port.cpp)
     for (int i = 1; i < argc; ++i)
     {
@@ -93,6 +93,8 @@ int main(int argc, char **argv)
             options.saveStateFrame = std::stoul(argv[++i]);
         else if (a == "--dump-ram" && more)
             dumpRam = argv[++i];
+        else if (a == "--record-audio" && more)
+            recordAudio = argv[++i];
         else if (a == "--profile-io")
             options.profileIo = true;
         else if (a == "--skip-movies")
@@ -122,7 +124,7 @@ int main(int argc, char **argv)
         else
         {
             std::fprintf(stderr, "Usage: rotk [--frames N] [--headless] [--hidden] [--elf FILE] [--iso FILE] [--symbols FILE]\n"
-                                 "            [--card-dir DIR] [--pad-script FILE] [--pad-script2 FILE] [--dump-ram FILE]\n"
+                                 "            [--card-dir DIR] [--pad-script FILE] [--pad-script2 FILE] [--dump-ram FILE] [--record-audio FILE]\n"
                                  "            [--capture-dir DIR] [--capture-frame N] [--window-size WxH] [--fullscreen] [--skip-movies] [--game-option NAME]\n"
                                  "            [--level N] [--player N] [--win-at FRAME]\n"
                                  "            [--profile-io] [--load-state FILE] [--save-state FILE --save-state-at FRAME]\n");
@@ -245,12 +247,17 @@ int main(int argc, char **argv)
     if (window && !scripted && !hidden)
         host.libraries().pad.input = &devices;
     const bool sound = window && !scripted && !deterministic && !hidden;
+#endif
+    FILE *recording = recordAudio.empty() ? nullptr : std::fopen(recordAudio.c_str(), "wb");
     host.onAudio = [&](uint64_t, const int16_t *pcm, size_t count)
     {
+        if (recording)
+            std::fwrite(pcm, sizeof(int16_t) * 2, count, recording);
+#ifdef ROTK_WITH_WINDOW
         if (sound)
             audio.push(pcm, count);
-    };
 #endif
+    };
 
     const auto run = [&]() -> int
     {

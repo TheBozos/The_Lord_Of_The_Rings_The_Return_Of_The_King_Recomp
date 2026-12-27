@@ -142,7 +142,24 @@ namespace rotk
         sound->useReadyAudioCompletionsAfterImports();
         // AUDIOPF's start clears its buffers with its own byte-wise memset, more than the default root call allows.
         sound->setRootCallBudget(50000000);
-        libraries.audioProvider = [](uint64_t cycle) { return sound->advanceTo(cycle); };
+        libraries.audioProvider = [](uint64_t cycle)
+        {
+            bozo::audio::Mixer *m = sound->advanceTo(cycle);
+            // ROTK_VOICE_TRACE=N: the mixer's volumes and sounding voices every N calls, on stdout.
+            static const int every = [] { const char *v = std::getenv("ROTK_VOICE_TRACE"); return v ? std::atoi(v) : 0; }();
+            if (static int calls = 0; m && every > 0 && ++calls % every == 0)
+                for (int g = 0; g < 2; ++g)
+                {
+                    std::printf("[rotk:voices] %d group %d: master %04x %04x effect %04x %04x mix %03x input %04x %04x:", calls, g, m->masterVolume(g, 0),
+                                m->masterVolume(g, 1), m->effectVolume(g, 0), m->effectVolume(g, 1), m->mix(g), m->inputVolume(g, 0), m->inputVolume(g, 1));
+                    for (int v = 0; v < 24; ++v)
+                        if (m->envelope(g, v))
+                            std::printf(" %d(%04x %04x e%04x p%04x %s%s)", v, m->volume(g, v, 0), m->volume(g, v, 1), m->envelope(g, v), m->pitch(g, v),
+                                        m->dryMask(g, 0) >> v & 1 ? "d" : "", m->wetMask(g, 0) >> v & 1 ? "w" : "");
+                    std::printf("\n");
+                }
+            return m;
+        };
         libraries.addResumeKind(kResumeDeliverEnd, deliverEnd);
         libraries.sif.transfer = [](uint32_t address, const uint8_t *bytes, uint32_t count)
         { sound->writeBuffer(address, bytes, count); };
