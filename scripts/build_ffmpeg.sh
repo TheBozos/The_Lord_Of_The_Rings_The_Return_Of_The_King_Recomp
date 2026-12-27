@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The movies' decoder: a minimal static FFmpeg (LGPL-2.1-or-later) with only what libmpeg uses, libavcodec's MPEG-2
-# video decoder and parser, and libavutil, built into build/ffmpeg (include/, lib/), which CMakeLists.txt hands to
+# The movies' and still pictures' decoder: a minimal static FFmpeg (LGPL-2.1-or-later) with only what libmpeg and
+# IpuStream use, libavcodec's MPEG-2 video and IPU decoders and parsers, and libavutil, built into build/ffmpeg (include/, lib/), which CMakeLists.txt hands to
 # BozoEngine as BOZO_FFMPEG_ROOT. The executables then need no FFmpeg DLL (MSYS2's FFmpeg pulls ~80, 121 MB). The same
 # release and configuration as the TMB build kit's.
 #   scripts/build_ffmpeg.sh                 download the release (checked against its SHA-256) and build
@@ -45,10 +45,10 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) target=(--target-os=mingw32 --enable
         --enable-static --disable-shared --disable-programs --disable-doc --disable-debug --disable-everything \
         --disable-autodetect --disable-network --disable-avdevice --disable-avformat --disable-avfilter \
         --disable-swresample --disable-swscale --enable-avcodec --enable-avutil \
-        --enable-decoder=mpeg2video --enable-parser=mpegvideo --disable-x86asm > "$WORK/configure.log" 2>&1 ||
+        --enable-decoder=mpeg2video,ipu --enable-parser=mpegvideo,ipu --disable-x86asm > "$WORK/configure.log" 2>&1 ||
         { tail -20 "$WORK/configure.log"; exit 1; }
     make -j "$JOBS" > "$WORK/make.log" 2>&1 || { tail -30 "$WORK/make.log"; exit 1; }
     make install > "$WORK/install.log" 2>&1 || { tail -20 "$WORK/install.log"; exit 1; }
 )
 cp "$src/COPYING.LGPLv2.1" "$PREFIX/"
-echo "build_ffmpeg: FFmpeg $VERSION (mpeg2video only, static) in $PREFIX"
+echo "build_ffmpeg: FFmpeg $VERSION (mpeg2video and ipu only, static) in $PREFIX"

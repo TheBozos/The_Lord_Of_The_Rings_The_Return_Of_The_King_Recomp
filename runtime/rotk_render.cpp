@@ -4,10 +4,12 @@
 // family, one year older here (docs/RECOMP_NOTES.md "Rendering").
 #include "rotk_port.h"
 
+#include "bozo/libs/ipu_stream.h"
 #include "bozo/render/movie.h"
 #include "bozo/render/renderer.h"
 #include "bozo/runtime_api.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 #include <mutex>
@@ -24,6 +26,7 @@ namespace rotk
         constexpr uint32_t kChainStart = kGp + 0x16c0;     // the EE count when the chain was started (0x13f600)
         constexpr uint32_t kChainBusy = kGp + 0x16cc;      // 1 while the chain is being sent; its end handler clears it
         constexpr uint32_t kChainWrite = kGp + 0x16a4;     // -> where the chain's END tag goes
+        constexpr uint32_t kPacketWrite = kGp + 0x16b0;    // -> where the frame's next packet data goes
 
         bool trace()
         {
@@ -64,6 +67,70 @@ namespace rotk
             g_moviePicture = std::move(t);
         }
 
+        // ---- Still pictures ----------------------------------------------------------------------------------------
+        // The front end's backgrounds: 512 x 448 ".ipu" pictures in memory. The one shown is *(*(gp+0xa54)) = {address,
+        // bytes}; 0x2734f0, called by the frame end after each swap, decodes it on the IPU into the frame buffer about
+        // to be drawn (0x143f50: one image transfer per macroblock). Natively it is that frame's backdrop.
+        std::shared_ptr<const bozo::render::Texture> g_still;
+        uint32_t g_stillAddress = 0, g_stillBytes = 0;
+        uint64_t g_stillHash = 0;
+
+        uint64_t hashBytes(const uint8_t *p, size_t n)
+        {
+            uint64_t h = 0xcbf29ce484222325ull;
+            for (; n >= 8; p += 8, n -= 8)
+            {
+                uint64_t v;
+                std::memcpy(&v, p, 8);
+                h = (h ^ v) * 0x100000001b3ull;
+                h ^= h >> 29;
+            }
+            for (; n; ++p, --n)
+                h = (h ^ *p) * 0x100000001b3ull;
+            return h;
+        }
+
+        void showStill(uint8_t *rdram, R5900Context *ctx, Runtime *)
+        {
+            const uint32_t request = read32(rdram, kGp + 0xa54);
+            const uint32_t at = read32(rdram, request) & kMask, bytes = read32(rdram, request + 4);
+            ret(ctx);
+            if (!at)
+            {
+                g_still = nullptr;
+                g_stillAddress = 0;
+                return;
+            }
+            const uint32_t size = std::min(bytes, 0x2000000u - at);
+            const uint64_t hash = hashBytes(rdram + at, size);
+            if (g_still && at == g_stillAddress && bytes == g_stillBytes && hash == g_stillHash)
+                return;
+            g_stillAddress = at;
+            g_stillBytes = bytes;
+            g_stillHash = hash;
+            g_still = nullptr;
+            bozo::libs::IpuStream stream;
+            if (!stream.open(rdram + at, size))
+            {
+                std::fprintf(stderr, "[rotk:render] the picture at 0x%x (%u bytes) is not an IPU stream%s\n", at, bytes,
+                             bozo::libs::IpuStream::available() ? "" : ": this build's FFmpeg has no IPU decoder");
+                return;
+            }
+            auto t = std::make_shared<bozo::render::Texture>();
+            t->width = static_cast<uint32_t>(stream.width());
+            t->height = static_cast<uint32_t>(stream.height());
+            t->rgba.resize(static_cast<size_t>(t->width) * t->height);
+            if (!stream.decodeRaster(0, reinterpret_cast<uint8_t *>(t->rgba.data()), 0xff))
+            {
+                std::fprintf(stderr, "[rotk:render] the picture at 0x%x did not decode\n", at);
+                return;
+            }
+            t->key = hash;
+            if (trace())
+                std::printf("[rotk:render] still at 0x%x: %ux%u, %u bytes\n", at, t->width, t->height, bytes);
+            g_still = std::move(t);
+        }
+
         bool g_frameOpen = false;
 
         void beginFrame()
@@ -96,6 +163,8 @@ namespace rotk
                 g_movieShown = version;
                 if (picture && g_movieIdle < 8)
                     r.setBackdrop(picture, screen(), 2048.0f - 256.0f, 2048.0f - 224.0f, 512.0f, 448.0f);
+                else if (g_still)
+                    r.setBackdrop(g_still, screen(), 2048.0f - 256.0f, 2048.0f - 224.0f, 512.0f, 448.0f);
                 else
                     r.clearBackdrop();
                 if (trace())
@@ -150,6 +219,20 @@ namespace rotk
             ret(ctx);
         }
 
+        // 0x13f420(source, quadwords): appends data to the frame's packet memory (*(gp+0x16b0)) and returns where it went:
+        // from the scratchpad and above 64 quadwords by DMA channel 8 (it sets D_CTRL's MFD bits by bytes, which the engine
+        // does not model), else with 0x13dd80. Natively one copy.
+        void appendPacket(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t src = ctx->r[4].uw[0], bytes = ctx->r[5].uw[0] << 4, dst = read32(rdram, kPacketWrite);
+            const uint8_t *in = src >= 0x70000000u && src < 0x80000000u ? bozo::port::scratchpad(rt) + (src & 0x3fffu)
+                                                                        : rdram + (src & kMask);
+            std::memmove(rdram + (dst & kMask), in, bytes);
+            write32(rdram, kPacketWrite, dst + bytes);
+            ctx->r[2].sd[0] = static_cast<int32_t>(dst);
+            ret(ctx);
+        }
+
         // 0x147d80: zeroes the same four quadwords of VU1 data memory, then the six words +0x40..+0x54 of the statistics.
         void resetVuStatistics(uint8_t *rdram, R5900Context *ctx, Runtime *)
         {
@@ -165,8 +248,12 @@ namespace rotk
         renderer.setEnabled(true);
         renderer.setPresentsAlone(true);
         bozo::render::setMoviePictureHook(onMoviePicture);
+        // The frame end 0x14b6e0 waits (0x14b778) until the sync-V callback 0x144f70 has counted a vblank at gp+0x1f1c.
+        registry.syncVCallbackAtVblank();
         registry.registerFunction(0x144e00, frameSwap);
+        registry.registerFunction(0x2734f0, showStill);
         registry.registerFunction(0x13f600, kickChain);
+        registry.registerFunction(0x13f420, appendPacket);
         registry.registerFunction(0x13dd80, copyBytes);
         registry.registerFunction(0x147d80, resetVuStatistics);
     }
