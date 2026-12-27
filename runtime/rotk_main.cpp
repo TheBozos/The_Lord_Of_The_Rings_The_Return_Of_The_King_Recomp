@@ -95,6 +95,8 @@ int main(int argc, char **argv)
             options.profileIo = true;
         else if (a == "--skip-movies")
             rotk::setSkippableMovies(true);
+        else if (a == "--game-option" && more)
+            rotk::addGameOption(argv[++i]);
         else if (a == "--headless")
             window = false;
 #ifdef ROTK_WITH_WINDOW
@@ -109,8 +111,8 @@ int main(int argc, char **argv)
         {
             std::fprintf(stderr, "Usage: rotk [--frames N] [--headless] [--elf FILE] [--iso FILE] [--symbols FILE]\n"
                                  "            [--card-dir DIR] [--pad-script FILE] [--pad-script2 FILE] [--dump-ram FILE]\n"
-                                 "            [--capture-dir DIR] [--capture-frame N] [--fullscreen] [--skip-movies] [--profile-io]\n"
-                                 "            [--load-state FILE] [--save-state FILE --save-state-at FRAME]\n");
+                                 "            [--capture-dir DIR] [--capture-frame N] [--fullscreen] [--skip-movies] [--game-option NAME]\n"
+                                 "            [--profile-io] [--load-state FILE] [--save-state FILE --save-state-at FRAME]\n");
             return a == "--help" ? 0 : 2;
         }
     }

@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 
 #include "bozo/port.h"
 #include "bozo/state.h"
@@ -34,4 +35,5 @@ namespace rotk
     void installTwoD(bozo::port::Registry &registry);   // rotk_2d.cpp
     void twoDState(bozo::state::Archive &archive);      // what the 2D was told once: placed textures, glyph sheets
     void setSkippableMovies(bool on);                   // START ends any movie, the opening ones too
+    void addGameOption(const std::string &name);         // a switch of the game's own command line ("bypassintro")
 }

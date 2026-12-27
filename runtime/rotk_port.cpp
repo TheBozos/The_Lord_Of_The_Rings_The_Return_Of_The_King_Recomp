@@ -4,6 +4,9 @@
 #include "rotk_audio.h"
 #include "rotk_functions.h"
 
+#include <set>
+#include <string>
+
 namespace rotk
 {
     namespace
@@ -32,9 +35,25 @@ namespace rotk
                 ctx->r[2].ud[0] = 1;
             ctx->pc = ra;
         }
+
+        // 0x154b10(name): the developers' command line, a table of {name, value} at 0x2c0e88 (64 entries, count at
+        // 0x2c1088; empty from the disc): the entry of an option, or 0. The options given with --game-option answer the
+        // table's last entry, never filled (its value reads 0: they are switches).
+        std::set<std::string> g_gameOptions;
+        void findGameOption(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t ra = ctx->r[31].uw[0];
+            const char *name = reinterpret_cast<const char *>(rdram + (ctx->r[4].uw[0] & 0x1ffffffu));
+            const bool given = g_gameOptions.contains(*name == '-' ? name + 1 : name);
+            func_0x154b10(rdram, ctx, rt);
+            if (given && !ctx->r[2].uw[0])
+                ctx->r[2].ud[0] = 0x2c1080;
+            ctx->pc = ra;
+        }
     }
 
     void setSkippableMovies(bool on) { g_skippableMovies = on; }
+    void addGameOption(const std::string &name) { g_gameOptions.insert(name); }
 
     void install(Runtime &, bozo::port::Registry &registry)
     {
@@ -43,6 +62,7 @@ namespace rotk
         installRender(registry);
         installTwoD(registry);
         registry.registerFunction(0x208f20, movieSkipRule);
+        registry.registerFunction(0x154b10, findGameOption);
         registry.registerFunction(0x1557f0, stopModule);
         registry.registerFunction(0x1189b0, ipuInit);
     }
