@@ -369,7 +369,7 @@ namespace rotk
             return read32(rdram, read32(rdram, kContext)) + (mode == 2 ? 0x60 : 0x2e0);
         }
 
-        // The Options screen's pointer, as the game last drew it, and what the port's rows change (moveOptionsPointer).
+        // The Options screen's pointer, as the game last drew it, and what the port's rows change (moveMenuPointer).
         struct Pointer
         {
             Material material;
@@ -377,11 +377,7 @@ namespace rotk
             float x0 = 0, x1 = 0, height = 0;
         } g_pointer;
         float g_chosenY = 0, g_pointerBy = 0;
-        bool optionsScreen(const uint8_t *rdram)
-        {
-            const uint32_t state = read32(rdram, kGp - 0x3074);
-            return state == 5 || state == 0x1770;
-        }
+        Menu g_menu = Menu::None;
 
         void drawPrimitive(const uint8_t *rdram, uint32_t ra, uint32_t type, uint32_t xyz, uint32_t rgba, uint32_t st, uint32_t n,
                            uint32_t p, const float m[16])
@@ -474,9 +470,17 @@ namespace rotk
             }
 
             // The pointer: the one picture at the Options screen's left edge, beside its rows.
-            if (picture && type == 6 && n == 2 && points[0].x < 1800.0f && points[1].x < 1850.0f && optionsScreen(rdram))
+            if (picture && type == 6 && n == 2 && points[0].x < 1800.0f && points[1].x < 1850.0f && g_menu == Menu::Options)
             {
                 g_pointer = {material, picture, points[0].x, points[1].x, points[1].y - points[0].y};
+                points[0].y += g_pointerBy;
+                points[1].y += g_pointerBy;
+            }
+            // The pause menu's, a small picture left of its chosen row.
+            else if (picture && type == 6 && n == 2 && g_menu == Menu::Pause && g_pointerBy != 0.0f && points[1].x < 1986.0f &&
+                     points[1].x - points[0].x < 48.0f && points[1].y - points[0].y < 48.0f &&
+                     std::fabs((points[0].y + points[1].y) * 0.5f - g_chosenY - 8.0f) < 14.0f)
+            {
                 points[0].y += g_pointerBy;
                 points[1].y += g_pointerBy;
             }
@@ -667,7 +671,7 @@ namespace rotk
             if (triangles.empty())
                 return;
             // The chosen row's heading as the others', while one of the port's rows is the chosen one.
-            if (g_pointerBy != 0.0f && triangles.back().x < 2000.0f && std::fabs(triangles.back().y - g_chosenY) < 24.0f && optionsScreen(rdram))
+            if (g_pointerBy != 0.0f && triangles.front().x < 2000.0f && std::fabs(triangles.back().y - g_chosenY) < 24.0f)
                 for (Vertex &v : triangles)
                     if ((v.rgba & 0xffffffu) != 0)
                         v.rgba = (v.rgba & 0xff000000u) | 0x727272u;
@@ -846,17 +850,18 @@ namespace rotk
         drawOwn(overlayMaterial(), std::move(triangles), nullptr);
     }
 
-    void moveOptionsPointer(float y, float by)
+    void moveMenuPointer(Menu menu, float y, float by)
     {
+        g_menu = menu;
         g_chosenY = 1824.0f + y;
         g_pointerBy = by;
     }
 
-    bool moveOptionsGlow(const uint8_t *rdram, float x, float &y)
+    bool moveMenuGlow(float x, float &y)
     {
-        if (g_pointerBy == 0.0f || !optionsScreen(rdram) || std::fabs(y - g_chosenY) > 40.0f)
+        if (g_pointerBy == 0.0f || std::fabs(y - g_chosenY) > 40.0f)
             return true;
-        if (x > 1900.0f) // the glow on the row's value
+        if (g_menu == Menu::Options && x > 1900.0f) // the glow on the row's value
             return false;
         y += g_pointerBy;
         return true;

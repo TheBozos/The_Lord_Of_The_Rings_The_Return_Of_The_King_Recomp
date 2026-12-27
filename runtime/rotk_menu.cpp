@@ -1,5 +1,5 @@
 // The port's rows in the game's own Options screen (main menu > Options, or pause > Options): "Video" and "Cheats" under
-// the game's last row, each opening a page drawn with the game's fonts and pointer (rotk_2d.cpp). The pages, their rows and
+// the game's last row; and "Quit Game" under the last row of the main menu and of the pause menu. Each opens a page drawn with the game's fonts and pointer (rotk_2d.cpp). The pages, their rows and
 // the way the window's settings are edited and posted are after Shinobido_WOTN_Recomp's runtime/shino_menu.cpp (The
 // Bozos). Nothing is written to the game but its pads' records, emptied while a page or a row of the port's has them.
 #include "rotk_port.h"
@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <utility>
 #include <vector>
 
 namespace rotk
@@ -20,14 +22,15 @@ namespace rotk
 
         constexpr uint32_t kPads = kGp + 0x10a0;       // two records of 0x28 bytes (0x137320): four floats of stick, buttons +0x10, +0x12
         constexpr uint32_t kOptionsRow = 0x31a550 + 0x38; // the Options screen's chosen row (0x26e440): 0 music .. 5 difficulty, 6 respawn
-        constexpr uint32_t kUp = 0x100, kDown = 0x200, kLeft = 0x40, kRight = 0x80, kTriangle = 0x1000, kCross = 0x2000;
+        constexpr uint32_t kUp = 0x100, kDown = 0x200, kLeft = 0x40, kRight = 0x80, kTriangle = 0x1000, kCross = 0x2000, kStart = 1;
         constexpr uint32_t kWhite = 0x7f727272, kChosen = 0x7f4cd9f3, kGrey = 0x7f333333; // the game's own three
 
         enum class Page
         {
             None,
             Video,
-            Cheats
+            Cheats,
+            Quit
         };
         enum VideoRow
         {
@@ -47,7 +50,9 @@ namespace rotk
 
         struct State
         {
-            int entry = 0; // the port's row chosen on the Options screen: 0 none, 1 Video, 2 Cheats
+            Menu menu = Menu::None;
+            int entry = 0; // the port's row chosen: 0 none; Options: 1 Video, 2 Cheats; main and pause menus: 1 Quit Game
+            bool quit = false; // Quit Game confirmed
             Page page = Page::None;
             int row = 0;
             uint32_t held = 0;
@@ -57,10 +62,36 @@ namespace rotk
             std::string status;
         } g;
 
-        bool optionsScreen(const uint8_t *rdram)
+        // The main and pause menus' rows are records of 0x220 bytes one after the other: +0x74 bit 0 shown, +0xe4 the height (of
+        // 448; of 1 in the pause menu), +0x12c the text's name ("mainMenuOnline", "inGameExit"). 0x2af700 points at the chosen one.
+        constexpr uint32_t kFocus = 0x2af700, kRecord = 0x220;
+        bool menuRow(const uint8_t *rdram, uint32_t record, Menu menu)
         {
-            const uint32_t state = read32(rdram, kGp - 0x3074); // 5 from the main menu, 0x1770 from the pause menu
-            return state == 5 || state == 0x1770;
+            if (record < 0x100000u || record > 0x1fff000u || !(read32(rdram, record + 0x74) & 1u))
+                return false;
+            const uint32_t name = read32(rdram, record + 0x12c);
+            const char *const wanted = menu == Menu::Main ? "mainMenu" : "inGame";
+            return name >= 0x100000u && name < 0x1fff000u && std::strncmp(reinterpret_cast<const char *>(rdram + name), wanted, std::strlen(wanted)) == 0;
+        }
+        struct Rows
+        {
+            bool first = false, last = false; // the game's chosen row is its first, its last
+            float chosen = 0, quit = 0;       // heights, of 448: the chosen row's and Quit Game's
+        };
+        Rows rowsOf(const uint8_t *rdram, Menu menu)
+        {
+            if (menu == Menu::Options)
+            {
+                const uint32_t row = read32(rdram, kOptionsRow);
+                return {row == 0, row >= 5, 0, 0};
+            }
+            const float unit = menu == Menu::Main ? 1.0f : 448.0f, step = menu == Menu::Main ? 40.0f : 22.4f;
+            const uint32_t focus = read32(rdram, kFocus);
+            uint32_t last = focus;
+            for (int i = 0; i < 12 && menuRow(rdram, last + kRecord, menu); ++i)
+                last += kRecord;
+            return {!menuRow(rdram, focus - kRecord, menu), last == focus, readFloat(rdram, focus + 0xe4) * unit,
+                    readFloat(rdram, last + 0xe4) * unit + step};
         }
         video::Shared shared() { return menuHooks.shared ? menuHooks.shared() : video::Shared{}; }
 
@@ -159,7 +190,7 @@ namespace rotk
         }
         void pageInput(uint32_t pressed)
         {
-            const int rows = g.page == Page::Video ? static_cast<int>(VideoRows) : static_cast<int>(kCheats);
+            const int rows = g.page == Page::Video ? static_cast<int>(VideoRows) : g.page == Page::Quit ? 2 : static_cast<int>(kCheats);
             if (pressed & kTriangle)
             {
                 g.page = Page::None;
@@ -170,6 +201,14 @@ namespace rotk
             if (pressed & kDown)
                 g.row = (g.row + 1) % rows;
             const bool cross = (pressed & kCross) != 0;
+            if (g.page == Page::Quit)
+            {
+                if (cross && g.row == 1)
+                    g.quit = true;
+                else if (cross)
+                    g.page = Page::None;
+                return;
+            }
             const int way = pressed & kRight ? 1 : pressed & kLeft ? -1 : 0;
             if (!way && !cross)
                 return;
@@ -218,10 +257,14 @@ namespace rotk
             g.held = now;
 
             bool take = false; // the records emptied: the game sees no pad
-            if (!optionsScreen(rdram))
+            if (const Menu menu = menuOf(rdram); menu != g.menu)
             {
+                g.menu = menu;
                 g.entry = 0;
                 g.page = Page::None;
+            }
+            if (g.menu == Menu::None)
+            {
                 g.releasing = g.releasing && now;
                 take = g.releasing;
             }
@@ -236,15 +279,16 @@ namespace rotk
             else
             {
                 g.releasing = false;
-                const uint32_t row = read32(rdram, kOptionsRow);
+                const Rows rows = rowsOf(rdram, g.menu);
+                const int entries = g.menu == Menu::Options ? 2 : 1;
                 if (g.entry == 0)
                 {
                     // Past the game's last row (the next is its first), and before its first.
-                    if ((pressed & kDown) && row >= 5)
+                    if ((pressed & kDown) && rows.last)
                         g.entry = 1;
-                    else if ((pressed & kUp) && row == 0)
+                    else if ((pressed & kUp) && rows.first)
                     {
-                        g.entry = 2;
+                        g.entry = entries;
                         return; // the game goes to its last row by itself
                     }
                     take = g.entry != 0;
@@ -254,14 +298,14 @@ namespace rotk
                     take = true;
                     if (pressed & kUp)
                         --g.entry;
-                    else if ((pressed & kDown) && ++g.entry > 2)
+                    else if ((pressed & kDown) && ++g.entry > entries)
                     {
                         g.entry = 0;
                         return; // the game goes to its first row by itself
                     }
                     else if (pressed & kCross)
-                        open(g.entry == 1 ? Page::Video : Page::Cheats);
-                    else if (pressed & kTriangle)
+                        open(g.menu != Menu::Options ? Page::Quit : g.entry == 1 ? Page::Video : Page::Cheats);
+                    else if (pressed & (kTriangle | kStart))
                         return; // the game leaves the screen
                 }
                 g.releasing = take;
@@ -287,6 +331,15 @@ namespace rotk
         void drawPage(const uint8_t *rdram)
         {
             drawRectangle(0, 0, 512, 448, 0x80000000u);
+            if (g.page == Page::Quit)
+            {
+                drawText(rdram, Font::Title, "quit game", 256, 110, 2.3f, kChosen, 0);
+                drawText(rdram, Font::Text, g.menu == Menu::Pause ? "Close the game? This level's progress will be lost." : "Close the game?", 256, 180, 0.7f, kWhite, 0);
+                drawText(rdram, Font::Text, "No", 256, 232, 0.8f, g.row == 0 ? kChosen : kWhite, 0);
+                drawText(rdram, Font::Text, "Yes", 256, 264, 0.8f, g.row == 1 ? kChosen : kWhite, 0);
+                drawText(rdram, Font::Text, "Cross: choose    Triangle: back", 256, 404, 0.5f, kGrey, 0);
+                return;
+            }
             const bool videoPage = g.page == Page::Video;
             drawText(rdram, Font::Title, videoPage ? "video" : "cheats", 256, 27, 2.3f, kChosen, 0);
             const float top = 88.0f, step = videoPage ? 32.0f : 40.0f;
@@ -325,15 +378,42 @@ namespace rotk
 
     void drawMenu(uint8_t *rdram)
     {
-        if (!optionsScreen(rdram))
-            return moveOptionsPointer(0, 0);
-        moveOptionsPointer(kDifficultyY, g.entry ? kEntryY[g.entry - 1] - kDifficultyY : 0.0f);
+        const Menu menu = menuOf(rdram);
+        if (menu == Menu::None || menu != g.menu)
+            return moveMenuPointer(Menu::None, 0, 0);
+        const Rows rows = rowsOf(rdram, menu);
+        if (menu == Menu::Options)
+            moveMenuPointer(menu, kDifficultyY, g.entry ? kEntryY[g.entry - 1] - kDifficultyY : 0.0f);
+        else
+            moveMenuPointer(menu, rows.chosen, g.entry ? rows.quit - rows.chosen : 0.0f);
         if (g.page != Page::None)
             return drawPage(rdram);
+        if (menu == Menu::Main)
+        {
+            drawText(rdram, Font::Title, "quit game", 104.4f, rows.quit + 2, 1.5f, 0x7f000000u);
+            drawText(rdram, Font::Title, "quit game", 102.4f, rows.quit, 1.5f, g.entry ? kChosen : kWhite);
+            return;
+        }
+        if (menu == Menu::Pause)
+        {
+            drawText(rdram, Font::Text, "Quit Game", 192.0f, rows.quit, 0.7f, g.entry ? kChosen : kWhite);
+            return;
+        }
         static const char *const names[] = {"video", "cheats"};
         for (int i = 0; i < 2; ++i)
             drawText(rdram, Font::Title, names[i], kLabelX, kEntryY[i], 1.5f, g.entry == i + 1 ? kChosen : kWhite);
     }
+
+    Menu menuOf(const uint8_t *rdram)
+    {
+        const uint32_t state = read32(rdram, kGp - 0x3074);
+        if (state == 5 || state == 0x1770) // from the main menu, from the pause menu
+            return Menu::Options;
+        const Menu menu = state == 0x11 ? Menu::Main : state == 0xd05 ? Menu::Pause : Menu::None;
+        return menu != Menu::None && menuRow(rdram, read32(rdram, kFocus), menu) ? menu : Menu::None;
+    }
+
+    bool takeQuitRequest() { return std::exchange(g.quit, false); }
 
     void installMenu(bozo::port::Registry &registry) { registry.registerFunction(0x137320, updatePads); }
 }

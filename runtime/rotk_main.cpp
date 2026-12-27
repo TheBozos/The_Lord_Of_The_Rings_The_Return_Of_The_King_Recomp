@@ -288,6 +288,8 @@ int main(int argc, char **argv)
 #endif
     host.onFrame = [&](uint64_t f, const R5900Context *ctx)
     {
+        if (rotk::takeQuitRequest()) // Quit Game, confirmed in the game's menus
+            host.requestStop();
         pacer.frameEnd();
         const auto hold = [](const std::atomic<uint64_t> &counter, uint64_t until)
         {

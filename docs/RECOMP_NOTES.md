@@ -196,6 +196,11 @@ experience 360 and 7,200, missiles 27 and 30 after one shot; and for both player
   Colours: 0x7f4cd9f3 chosen, 0x7f727272 plain, 0x7f333333 grey.
 - `rotk_menu.cpp` overrides the pad update (0x137320) to put two rows, Video and Cheats, under Difficulty, and holds the buttons
   back from the game while one of its pages is open.
+- The chosen row of the main menu (state 0x11) and the pause menu (0xd05; its "are you sure" page is 0xd06, mission tips 0x1772) is
+  the record at *(0x2af700). Records are 0x220 bytes in a row: +0x74 bit 0 shown, +0xe0 and +0xe4 the place (y of 448, of 1 in the
+  pause menu), +0x12c the text's name (mainMenuSingle .. mainMenuOnline, inGameReturn .. inGameExit; hidden ones follow:
+  mainMenuPlayTrailer, mainMenuGbaLink, inGameWin, inGameRestart). Both menus wrap. "Quit Game" is drawn a row below the last one
+  shown, and its Yes asks the host to stop at the next frame.
 
 ## Sound
 

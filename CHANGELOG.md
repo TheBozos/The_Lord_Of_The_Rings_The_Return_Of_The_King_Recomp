@@ -15,6 +15,8 @@ The first version. Built on your PC from your own copy of the North American dis
 - Widescreen: 16:9, 16:10, 21:9, 32:9 and 48:9. You see more of the scene at the sides, the HUD moves to the edges, and menus stay in the middle.
 - Cheats, off by default, in F2 and in the game's own Options screen: infinite health, infinite missiles, perfect attacks, more experience (x2, x5, x10), and all levels and characters unlocked.
 
+- Quit Game, in the main menu and in the pause menu: closes the game after a confirmation.
+
 ### Not there
 - Online play. The menu's entry answers that no network adaptor is connected.
 

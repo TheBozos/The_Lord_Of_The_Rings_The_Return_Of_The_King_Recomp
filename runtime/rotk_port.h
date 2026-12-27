@@ -101,6 +101,15 @@ namespace rotk
     extern MenuHooks menuHooks;
     void installMenu(bozo::port::Registry &registry);
     void drawMenu(uint8_t *rdram);            // once a frame, over the game's 2D
+    bool takeQuitRequest();                   // true once after Quit Game was confirmed
+    enum class Menu // the game's screens that have rows of the port's
+    {
+        None,
+        Options,
+        Main,
+        Pause
+    };
+    Menu menuOf(const uint8_t *rdram);
     enum class Font
     {
         Title, // the menus' headings
@@ -112,8 +121,8 @@ namespace rotk
     void drawRectangle(float x0, float y0, float x1, float y1, uint32_t rgba);
     // The game's Options screen while one of the port's rows is chosen: its own chosen row (at y) drawn as the others, its
     // pointer moved down by `by`. 0: as the game draws it.
-    void moveOptionsPointer(float y, float by);
-    bool moveOptionsGlow(const uint8_t *rdram, float x, float &y); // the main menu's pointer, a glow; false: not to be drawn
+    void moveMenuPointer(Menu menu, float y, float by);
+    bool moveMenuGlow(float x, float &y); // the main menu's pointer, a glow; false: not to be drawn
     void drawOptionsPointer(float y); // the pointer again, on a page of the port's
 
     // An override's call of the game's own function (as TTA's callGame): on a copy of the context, which the engine never

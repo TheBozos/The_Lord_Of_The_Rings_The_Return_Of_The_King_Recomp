@@ -38,6 +38,8 @@ then **Play**. The launcher is in English and French. [CHANGELOG.md](CHANGELOG.m
 - **Cheats**, off by default: infinite health, infinite missiles, perfect attacks, more experience (x2, x5, x10), all levels
   and characters unlocked.
 
+- **Quit Game**, a row in the main menu and in the pause menu, asks first and closes the game.
+
 Also F5 / F7 to save and load a save state, F11 for full screen. Memory cards and settings are
 kept under `%APPDATA%`, outside the game's folder.
 
