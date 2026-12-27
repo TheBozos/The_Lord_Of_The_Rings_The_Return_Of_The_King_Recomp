@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes for players. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-27
+
+The first version. Built on your PC from your own copy of the North American disc (SLUS-20770).
+
+### Added
+- The game runs as a native program at 60 frames a second: menus, films, all the levels, saving and loading on memory cards kept on disk.
+- Co-op for two players on one PC, each with a pad.
+- Video options, in the settings window (F2) and in the game's own Options screen: window or full screen, resolution, render scale, anti-aliasing, texture smoothing and a frame rate above the game's.
+- Widescreen: 16:9, 16:10, 21:9, 32:9 and 48:9. You see more of the scene at the sides, the HUD moves to the edges, and menus stay in the middle.
+- Cheats, off by default, in F2 and in the game's own Options screen: infinite health, infinite missiles, perfect attacks, more experience (x2, x5, x10), and all levels and characters unlocked.
+
+### Not there
+- Online play. The menu's entry answers that no network adaptor is connected.
+
+### Known
+- Every level loads and runs, but not every level has been played from start to end yet, and the sound has not been compared with a console's. Please report what you find.

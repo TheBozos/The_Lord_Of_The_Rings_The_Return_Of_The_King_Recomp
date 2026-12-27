@@ -9,6 +9,13 @@
 #include "rotk_audio.h"
 #include "rotk_functions.h"
 #include "rotk_port.h"
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -32,6 +39,60 @@
 
 namespace
 {
+    // The folder of this executable ("" when unknown). This and useStagedFolder are TLOTR_TTA_Recomp's (The Bozos).
+    std::filesystem::path executableFolder()
+    {
+#ifdef _WIN32
+        std::wstring buffer(32768, L'\0');
+        const DWORD n = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (n == 0 || n >= buffer.size())
+            return {};
+        buffer.resize(n);
+        return std::filesystem::path(buffer).parent_path();
+#else
+        std::error_code ec;
+        const std::filesystem::path self = std::filesystem::read_symlink("/proc/self/exe", ec);
+        return ec ? std::filesystem::path() : self.parent_path();
+#endif
+    }
+
+    // A game folder staged by tools/rotk_build.py (the release's launcher builds it on the player's machine) holds what
+    // the build's absolute paths name in a developer's tree: the ELF, disc.iso, rotk_symbols.txt, textures/ and
+    // meshes/ beside the executable. Each is taken from there when present, so the folder can be moved; the command
+    // line (--elf, --iso, --symbols) and ROTK_TEXTURE_DIR / ROTK_MESH_DIR still come first.
+    void useStagedFolder(bozo::host::FreeOptions &options)
+    {
+        const std::filesystem::path here = executableFolder();
+        if (here.empty())
+            return;
+        std::error_code ec;
+        // Only a folder the stage step made (it writes rotk_build.json): a developer's build folder has files of the
+        // same names that are not these (build/bozo/rotk_symbols.txt is bozo-recomp's own output).
+        if (!std::filesystem::exists(here / "rotk_build.json", ec))
+            return;
+        const auto has = [&](const char *name) { return std::filesystem::exists(here / name, ec); };
+        if (has("SLUS_207.70"))
+            options.elf = (here / "SLUS_207.70").string();
+        if (has("disc.iso"))
+            options.iso = (here / "disc.iso").string();
+        if (has("rotk_symbols.txt"))
+            options.symbolMap = (here / "rotk_symbols.txt").string();
+        const auto setFolder = [&](const char *variable, const char *name, const char *index)
+        {
+            const char *set = std::getenv(variable);
+            if ((set && *set) || !std::filesystem::exists(here / name / index, ec))
+                return;
+            const std::string value = (here / name).string();
+#ifdef _WIN32
+            _putenv_s(variable, value.c_str());
+#else
+            setenv(variable, value.c_str(), 0);
+#endif
+        };
+        setFolder("ROTK_TEXTURE_DIR", "textures", "index.txt");
+        setFolder("ROTK_MESH_DIR", "meshes", "meshes.idx");
+    }
+
     void writeFile(const std::string &path, const void *data, size_t size)
     {
         if (FILE *out = std::fopen(path.c_str(), "wb"))
@@ -51,6 +112,7 @@ int main(int argc, char **argv)
     options.symbolMap = ROTK_SYMBOL_MAP;
     options.iso = ROTK_DEFAULT_ISO;
     options.printGameOutput = true;
+    useStagedFolder(options);
     // The game waits for EA's sound driver (compiled, rotk_audio.cpp) to answer commands before its first frame.
     options.advanceLibrariesWhileStalled = true;
     bool window = false;
@@ -188,6 +250,8 @@ int main(int argc, char **argv)
         rotk::menuHooks = {[] { return tested; }, [](const bozo::app::video::Settings &s, bool) { tested.applied = s; }};
         rotk::wideHooks.aspect = [] { return bozo::app::video::widescreenAspect(tested.applied); };
         rotk::wideHooks.hud16x9 = [] { return tested.applied.widescreenHud16x9; };
+        if (const char *rate = std::getenv("PS2X_FRAME_RATE"); rate && *rate)
+            bozo::render::Renderer::instance().setFrameRate(std::atoi(rate));
     }
 #endif
     options.gameTag = "SLUS-20770";

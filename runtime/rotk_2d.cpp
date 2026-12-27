@@ -852,6 +852,16 @@ namespace rotk
         g_pointerBy = by;
     }
 
+    bool moveOptionsGlow(const uint8_t *rdram, float x, float &y)
+    {
+        if (g_pointerBy == 0.0f || !optionsScreen(rdram) || std::fabs(y - g_chosenY) > 40.0f)
+            return true;
+        if (x > 1900.0f) // the glow on the row's value
+            return false;
+        y += g_pointerBy;
+        return true;
+    }
+
     void drawOptionsPointer(float y)
     {
         if (!g_pointer.picture)

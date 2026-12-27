@@ -2090,6 +2090,19 @@ namespace rotk
             }
             if (triangles.empty())
                 return;
+            // The Options screen's pointer goes with the port's rows (rotk_menu.cpp).
+            {
+                float x = 0.0f, y = 0.0f;
+                for (const auto &v : triangles)
+                    x += v.x, y += v.y;
+                const float n = static_cast<float>(triangles.size()), at = y / n;
+                float moved = at;
+                if (!moveOptionsGlow(rdram, x / n, moved))
+                    return;
+                if (moved != at)
+                    for (auto &v : triangles)
+                        v.y += moved - at;
+            }
             bozo::render::Material material;
             material.useQ = true;
             material.textured = texture != nullptr;

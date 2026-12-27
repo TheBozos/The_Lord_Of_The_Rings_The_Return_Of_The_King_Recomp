@@ -8,7 +8,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 ![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20later)-1b8cff)
 ![Compiler](https://img.shields.io/badge/compiler-GCC%20%7C%20Clang-1b8cff)
 ![Based on](https://img.shields.io/badge/based%20on-BozoEngine-17a35b)
-![Status](https://img.shields.io/badge/status-starting-e0a100)
+![Status](https://img.shields.io/badge/status-playable-17a35b)
 
 </div>
 
@@ -30,17 +30,21 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Library symbol map for the executable | ✅ |
 | Port build (`rotk-headless`, `rotk`) linked against BozoEngine | ✅ |
 | Boot, legal screen, movies | ✅ |
-| 2D pictures, text and stills drawn natively | ✅ |
-| Main menu and its screens (one player, co-op, options, credits) | 🔧 |
-| Sound (EA's driver, compiled from the disc) | 🔧 |
-| Gameplay: the first level starts and runs, its 3D scene is not drawn yet | 🔧 |
-| Scene packs, meshes, skins and textures read offline | 🔧 |
-| Save states | 🔧 |
-| Memory-card saves | ⏳ |
+| Menus, text, HUD and stills drawn natively | ✅ |
+| 3D: levels, characters, shadows, particles, trails | ✅ |
+| Every level starts and runs (18, about 45 seconds each) | ✅ |
+| Every level played from start to end | ⏳ |
+| Memory-card saves: save, load, results, upgrades | ✅ |
+| Co-op with two pads | ✅ |
+| Widescreen and ultrawide, the HUD follows | ✅ |
+| Video options and cheats, in F2 and in the game's Options screen | ✅ |
+| Sound (EA's driver, compiled from the disc) | 🔧 plays; not yet judged by ear |
+| Compared picture by picture with a console | ⏳ |
+| Player's package and launcher | 🔧 |
 | Linux build | ⏳ |
 
-✅ works · 🔧 in progress · ⏳ not reached yet. **Not playable yet**: the menus work, the levels have no 3D picture. Online
-play is out of scope: the menu's entry answers that no network adaptor is connected.
+✅ works · 🔧 in progress · ⏳ not done yet. Online play is out of scope: the menu's entry answers that no network adaptor is
+connected.
 
 ## Building
 

@@ -2,7 +2,7 @@
 
 How the port of *The Lord of the Rings: The Return of the King* (NTSC-U, `SLUS-20770`) is made, stage by stage, and what
 each stage found. "TTA" is The Bozos' port of *The Third Age* (`SLUS-21027`). Addresses are of `SLUS_207.70` unless said
-otherwise. All of this is from reading files; **nothing has run yet**.
+otherwise. The first sections (to "Trial recompile") come from reading files, before anything ran; the rest from the running port.
 
 ## The disc
 
@@ -29,7 +29,8 @@ otherwise. All of this is from reading files; **nothing has run yet**.
 | AUDIOPF.IRX | same design, other build | below |
 | UI | **not shared** | no EA Apt or Lua strings. Own resources `HUDs`, `font`, `txfg`, `subT`, `atbl`; UI_PageLoad.c, UI_CtlrState.c, Hud.c, UFont.c |
 
-Still open: the script and event formats, `coll`, and the post filters.
+Still open: the script and event formats, and `coll` (the game reads them itself; the port does not need them). No screen
+filter was found by walking the VIF chains of every level.
 
 ## Scene packs
 
@@ -130,16 +131,94 @@ drop when the engine takes the byte form.
 - Stills are `ipum` pictures whose size word counts the bytes after its first 8; BozoEngine 0.7.106 reads it as the whole
   file and drops the end code. `showStill` corrects the word in a copy.
 
+## Game state and levels
+
+- gp-0x3074 holds the state (requested gp-0x3078, previous gp-0x3070): 0x1d and 0xb at boot, 0x12 the opening film, 0xc the
+  title, 0x11 the main menu, 0xa the one-player and co-op menus, 7 load, 4 the level map, 1 character select, 0 in play,
+  0xd05 paused, 0x1770 options from pause, 5 options from the main menu, 0xd06 exit to menu, 2 results, 3 upgrades, 6 save,
+  0x18 a film between levels. Evidence: traced each frame (`ROTK_STATE_TRACE=1`). 0x1f9450 enters a state, 0x24e190 maps them.
+- 0x1f61c0 handles events (table 0x295900); 0x1f6658 ends a level: 1 won, 2 lost. 0x1f8930 starts a new game.
+- Level number gp-0x30dc (previous -0x30d8), characters gp-0x30ac and -0x30a8, number of players gp-0x3098, scene path
+  gp-0x3120. Levels: 0 Hel01, 1 Pat01, 2 Pat03, 3 Min02, 4 Pel02, 5 Bla01, 6 Ise01, 7 Min00, 8 Min04, 9 Osg01, 10 She01,
+  11 Cir00, 12 Cra01, 13 Fro03 (the front end), 14 Cir01, 15 Pat02, 16 Pal01, 17 Pal02.
+
+## 3D
+
+- RC (render context) = **(gp-0x7abc), DS (draw state) = *(gp-0x7af0): time +0xb10 (vblanks / 29970), bias +0xb14, fog +0xb2c
+  and FOGCOL +0xcf0, blend weights +0xbac.
+- 0x174460 renders a level's tree. A node is 0x54 bytes: +0 record, +0x10 child, +0x14 sibling, +0x24 instance, +0x50 drawn.
+- Skins: context G = *(gp+0x3718). Shadows are drawn from the low-detail section; G+0x164 scales their sweep.
+- Glows and particles: S = *(instance+4): +0x84 bit 2 attached (matrix +0x94), +0x88 depth, +0xa8 blocks, +0xc0 and +0xc4 the
+  live count and first, +0xcc texture record, +0xd0 group, +0xec description (name +0x70), +0xf0 constants, +0x1f0 block
+  pointers. Created at 0x148870, rendered at 0x1491e0, state at 0x1480f0.
+- Moving models 0x14a330 and 0x14a1d0; weapon trails 0x20a880 and 0x20c490.
+- Textures: level groups pass through 0x1721a0, characters' through 0x1fd300.
+- Lights: 0x18c9c0 adds up the light boxes a character stands in (list 0x304210, 12 bytes an entry, count gp+0x4008; type at
+  +0x10, half size +0x20, position +0x70, ten coefficients +0xe0) into character+0x1a0; 0x18b960 tests one box.
+
+## Wider pictures
+
+- 0x146d40 sets the camera (TTA: 0x2111f8). `rotk_wide.cpp` widens its horizontal slope, and the culling planes at
+  RC+0x548..0x564, which 0x173fe0 and 0x1741b0 read, with it. 0x1464e0 builds the corner planes; 0x221550, 0x221c10, 0x2205b0
+  and 0x20c490 read the slopes.
+- The HUD's pieces are grouped by what they touch, and each group moves to its side. Pictures that cover the screen are
+  widened; menus stay in the middle. The players' markers ("1P", "2P") are HUD pieces placed over characters: 0x251c00
+  projects them through 0x251e70, whose results tell the port which pieces must not move.
+
+## Characters, health and the campaign
+
+- Character C: +0x90 health, +0x7a 0x63 for a player, +0x78 type, +0x8c bit 2 dead, +0x660 player index, +0xd0 its statistics P
+  (+0x48 most health, +0x4c damage to come, +0x68 missiles, +0x6a most missiles). The players' characters: gp+0x4638 (0x1bace0).
+- 0x198c90(C, damage, attacker) deals damage; difficulty scales it through 0x1f9010 and 0x1f9040 (table gp+0x4250).
+- Attack meter: gp+0x4180 + player * 0x54 (0x198c60): +4 its value, 0 to 100, +0x10 to +0x18 its thresholds, +0x4c the time left
+  in perfect mode. 0x199590 gives its level, 0x1995f0 its loss when hit, 0x1996c0 its decay.
+- Campaign: three records of 0x988 bytes at 0x30e650, the third the one being played. A character's block is +0x244 +
+  character * 0x3c. Fields by number (table gp-0x3430): 6 level, 7 experience, 8 experience to spend, 11 to 14 kills by quality,
+  18 rank, 19 difficulty, 20 shared experience. Read 0x1f5570 and 0x1f56d0, written 0x1f5ab0 and 0x1f5c10. 0x199b30 awards a kill.
+- Unlocking: 0x25a7e0 answers "everything unlocked" (record 0x31a550, byte 0). 0x235d70 says whether a level is open to a
+  character, 0x2357b0 whether it was completed.
+
+## Cheats
+
+`rotk_cheats.cpp`, off unless chosen, kept in `cheats.ini`: infinite health (0x198c90's damage is 0 for a player), infinite
+missiles, perfect attacks (the meter stays full), experience x2, x5 or x10 (0x1f5c10, only inside 0x199b30), everything unlocked
+(0x25a7e0 answers 1; the save is not changed). The game has no stamina. Checked on one fight, off and on: health 15 and 120 of 120,
+experience 360 and 7,200, missiles 27 and 30 after one shot; and for both players in co-op.
+
+## The game's own menus
+
+- Options: 0x26de20 opens it, 0x26e440(button) handles keys, row at 0x31a550 + 0x38. 0x259ae0 runs the UI scripts' native
+  commands, 0x24d150 opens screens.
+- Fonts: manager *(gp-0x7ed4); a glyph is *(font + 0x10 + 4 * code): size, texture corners, advance, offset.
+  Colours: 0x7f4cd9f3 chosen, 0x7f727272 plain, 0x7f333333 grey.
+- `rotk_menu.cpp` overrides the pad update (0x137320) to put two rows, Video and Cheats, under Difficulty, and holds the buttons
+  back from the game while one of its pages is open.
+
+## Sound
+
+Menu music measured at RMS -19 dB without clicks. In play the mix is hot (RMS -9 dB, 1.6% of samples at the ceiling): EA's driver
+asks for those volumes itself (`ROTK_VOICE_TRACE`), so this is taken to be the console's mix. Not judged by ear.
+
+## For BozoEngine's maintainers (0.7.106)
+
+- A tail jump to an overridden function calls the original, not the override (seen at 0x1721a0's callers).
+- D_CTRL is taken as a word only (above).
+- An `ipum` size word that counts the bytes after its first 8 is read as the whole file (above).
+
 ## Checked (27 December 2026)
 
-- Headless from the main menu: 11,000 frames idle, and each of the five entries for about 1,350 frames: no stop.
-- Window at real speed on the main menu: 60.0 frames a second, no picture over 20 ms.
-- Not checked: sound by ear, saving and loading on the memory card, co-op past its first screen.
-- To look at: Options shows difficulty Easy when opened from the main menu after Exit To Menu, Normal from the pause menu.
-  Possibly the game's own reset. Depth-tested effects are drawn over the 3D scene until that scene exists.
+- Every level started and run for 2,750 frames at 16:9 in real time: no stop, 59.9 to 60 frames a second. Not played to the
+  end: only Helm's Deep's first map was finished, by a script.
+- Shapes 16:10, 16:9, 21:9, 32:9 and 48:9 in co-op: the HUD at the edges, the markers over their characters.
+- 120 pictures a second with the game at 60.
+- Co-op: new game, one character each, both pads, both players' cheats.
+- The Options pages from the pause menu and the main menu. In the main menu the pointer is a glow, not a picture: it is moved
+  where the particles are drawn (`moveOptionsGlow`).
+- Not checked: sound by ear; pictures against a console's.
 
-## Next
+## To look at
 
-1. 3D: static meshes and skins, from TTA's converters and hooks.
-2. The memory card: new game, save, load.
-3. Sound by ear; co-op with two pads.
+- Character select and the upgrade screen show the characters as black shapes: the light boxes there are at z -40, -20, -60 and
+  100, and whether the console lights them has not been compared.
+- Options shows difficulty Easy when opened from the main menu after Exit To Menu, Normal from the pause menu. Possibly the
+  game's own reset.

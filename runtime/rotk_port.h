@@ -113,6 +113,7 @@ namespace rotk
     // The game's Options screen while one of the port's rows is chosen: its own chosen row (at y) drawn as the others, its
     // pointer moved down by `by`. 0: as the game draws it.
     void moveOptionsPointer(float y, float by);
+    bool moveOptionsGlow(const uint8_t *rdram, float x, float &y); // the main menu's pointer, a glow; false: not to be drawn
     void drawOptionsPointer(float y); // the pointer again, on a page of the port's
 
     // An override's call of the game's own function (as TTA's callGame): on a copy of the context, which the engine never
