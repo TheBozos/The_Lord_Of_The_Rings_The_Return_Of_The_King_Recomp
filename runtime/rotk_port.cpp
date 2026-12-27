@@ -61,6 +61,7 @@ namespace rotk
         installVu0(registry);
         installRender(registry);
         installTwoD(registry);
+        installThreeD(registry);
         registry.registerFunction(0x208f20, movieSkipRule);
         registry.registerFunction(0x154b10, findGameOption);
         registry.registerFunction(0x1557f0, stopModule);

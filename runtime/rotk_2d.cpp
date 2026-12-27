@@ -579,9 +579,30 @@ namespace rotk
         }
     }
 
+    std::shared_ptr<const bozo::render::Texture> placedTexture(uint64_t tex0, bool *solid)
+    {
+        const auto placed = g_placed.find({static_cast<uint32_t>(tex0 & 0x3fffu), static_cast<uint32_t>((tex0 >> 20) & 0x3fu)});
+        if (placed == g_placed.end() || placed->second.file.empty() || placed->second.logWidth != ((tex0 >> 26) & 0xfu) ||
+            placed->second.logHeight != ((tex0 >> 30) & 0xfu))
+            return nullptr;
+        auto picture = texture(placed->second.file);
+        if (solid && picture)
+        {
+            static std::unordered_map<const Texture *, bool> known;
+            auto [it, added] = known.try_emplace(picture.get(), false);
+            if (added)
+                it->second = std::all_of(picture->rgba.begin(), picture->rgba.end(), [](uint32_t p) { return (p >> 24) >= 0x80u; });
+            *solid = it->second;
+        }
+        return picture;
+    }
+
     void installTwoD(bozo::port::Registry &registry)
     {
         registry.registerFunction(0x1d0930, sendGroup);
+        // The level's groups come through 0x1721a0, a lone tail jump to 0x1d0930: the recompiler calls a tail jump's target
+        // directly, past the override.
+        registry.registerFunction(0x1721a0, sendGroup);
         registry.registerFunction(0x1d0790, loadGroup);
         registry.registerFunction(0x13f7e0, primitive);
         registry.registerFunction(0x1343e0, makeFont);

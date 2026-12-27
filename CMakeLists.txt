@@ -115,14 +115,22 @@ add_custom_command(OUTPUT ${rotk_textures}/index.txt
   COMMENT "Converting the disc's textures (once, under a minute)")
 add_custom_target(rotk_textures_generate DEPENDS ${rotk_textures}/index.txt)
 
+# The meshes, likewise (tools/rotk_meshes.py), read by runtime/rotk_3d.cpp. Never committed.
+set(rotk_meshes ${CMAKE_BINARY_DIR}/meshes)
+add_custom_command(OUTPUT ${rotk_meshes}/meshes.idx
+  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/rotk_meshes.py ${ROTK_GAME_DIR} ${rotk_meshes}
+  DEPENDS ${rotk_elf} ${CMAKE_SOURCE_DIR}/tools/rotk_meshes.py ${CMAKE_SOURCE_DIR}/tools/rotk_scp.py
+  COMMENT "Converting the disc's meshes (once, under a minute)")
+add_custom_target(rotk_meshes_generate DEPENDS ${rotk_meshes}/meshes.idx)
+
 add_executable(rotk-headless ${rotk_port_sources} ${rotk_vu0_programs} $<TARGET_OBJECTS:rotk_audio_code>)
 set_source_files_properties(${rotk_vu0_programs} PROPERTIES COMPILE_OPTIONS "-O2;-ffp-contract=off;-frounding-math")
-add_dependencies(rotk-headless rotk_vu0_generate rotk_textures_generate)
+add_dependencies(rotk-headless rotk_vu0_generate rotk_textures_generate rotk_meshes_generate)
 target_link_libraries(rotk-headless PRIVATE rotk_game bozo_host)
 target_include_directories(rotk-headless PRIVATE ${rotk_audio_gen})
 set_source_files_properties(${CMAKE_SOURCE_DIR}/runtime/rotk_audio.cpp PROPERTIES OBJECT_DEPENDS ${rotk_audio_gen}/rotk_audio_modules.h)
 target_compile_definitions(rotk-headless PRIVATE ROTK_DEFAULT_ELF="${rotk_elf}" ROTK_DEFAULT_ISO="${ROTK_ISO}"
-                                                ROTK_SYMBOL_MAP="${rotk_symbols}" ROTK_TEXTURE_DIR="${rotk_textures}")
+                                                ROTK_SYMBOL_MAP="${rotk_symbols}" ROTK_TEXTURE_DIR="${rotk_textures}" ROTK_MESH_DIR="${rotk_meshes}")
 if(MINGW)
   target_link_options(rotk-headless PRIVATE -static)
 endif()
@@ -131,7 +139,7 @@ endif()
 if(ROTK_WINDOW)
   add_executable(rotk ${rotk_port_sources} ${rotk_vu0_programs} $<TARGET_OBJECTS:rotk_audio_code>)
   target_link_libraries(rotk PRIVATE rotk_game bozo_host bozo_app)
-  add_dependencies(rotk rotk_vu0_generate rotk_textures_generate)
+  add_dependencies(rotk rotk_vu0_generate rotk_textures_generate rotk_meshes_generate)
   if(WIN32)
     # The window's icon (docs/branding/make_logo.py rotk), the UTF-8 manifest and the version information.
     enable_language(RC)
@@ -144,7 +152,7 @@ if(ROTK_WINDOW)
   endif()
   target_include_directories(rotk PRIVATE ${rotk_audio_gen})
   target_compile_definitions(rotk PRIVATE ROTK_WITH_WINDOW ROTK_DEFAULT_ELF="${rotk_elf}" ROTK_DEFAULT_ISO="${ROTK_ISO}"
-                                         ROTK_SYMBOL_MAP="${rotk_symbols}" ROTK_TEXTURE_DIR="${rotk_textures}")
+                                         ROTK_SYMBOL_MAP="${rotk_symbols}" ROTK_TEXTURE_DIR="${rotk_textures}" ROTK_MESH_DIR="${rotk_meshes}")
   if(MINGW)
     target_link_options(rotk PRIVATE -static)
   endif()

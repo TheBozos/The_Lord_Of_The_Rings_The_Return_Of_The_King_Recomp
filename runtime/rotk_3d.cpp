@@ -1,0 +1,1862 @@
+// Return of the King's 3D on BozoEngine's renderer: levels, objects and characters drawn from meshes converted offline from
+// the player's disc (tools/rotk_meshes.py), with the game's matrices, at the game's own node renders. No VIF or GIF
+// packet is read while the game runs.
+//
+// From TLOTR_ROTK_Recomp's runtime/tta_3d.cpp (The Bozos), whose engine family this is: the depth-range clipping, the draw
+// queue and its workers, the skinning and lighting, the interpolation keys and the shadow volumes are that file's; its
+// comments' issue numbers and "TTA" are that port's. This game's own: how a mesh is recognised (by header and content: no
+// resource registry), how a texture is found (by the TEX0 the game wrote, through where it placed its groups,
+// rotk_2d.cpp), the draw state's and the skin context's layout, and a character's scale.
+//
+// The scene: 0x174460(node) renders a node (node+0x50 set: (*(node+0x4c))[+8](node+0x24)) and then its children. Node, 0x54
+// bytes: +0 its record in the mesh resource (record +0x88 the shader type). The renders by type are in the table 0x288b60
+// (0x44 bytes a type, +0x2c the render). RC = **(gp-0x7abc): +0x20 the object, +0x260 world to clip, +0x2e0 object to GS
+// screen, +0x440 / +0x450 the viewport.
+#include "rotk_port.h"
+
+#include "rotk_functions.h"
+
+#include "bozo/render/renderer.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <span>
+#include <string>
+#include <thread>
+#include <tuple>
+#include <unordered_map>
+#include <vector>
+
+namespace rotk
+{
+    namespace
+    {
+        constexpr uint32_t kDrawState = kGp - 0x7af0; // -> DS (rotk_2d.cpp)
+        constexpr uint32_t kDsAlpha = 0x6e0, kDsZbuf = 0x700, kDsTest = 0x720, kDsFrame = 0x730, kDsTime = 0xb10, kDsBias = 0xb14,
+                           kDsFogK = 0xb2c, kDsWeights = 0xbac, kDsFogColour = 0xcf0;
+        constexpr uint32_t kContext = kGp - 0x7abc; // -> -> RC
+        // The skin context G (set by 0x17c290; the character E = G - 0x1a0): +0 the light, ten order-2 coefficients of 16
+        // bytes; +0x140 the visible sections (128 bits); +0x150 -> the bones; +0x154 -> the placement; +0x158 -> the light's
+        // direction for the shadow, +0x164 the character's scale, +0x16c the draw mode, +0x170 the shadow's strength,
+        // +0x178 the fade.
+        constexpr uint32_t kSkinContext = kGp + 0x3718;
+        constexpr uint32_t kSkinVisible = 0x140, kSkinBones = 0x150, kSkinPlacement = 0x154, kSkinLight = 0x158, kSkinScale = 0x164,
+                           kSkinMode = 0x16c, kSkinStrength = 0x170, kSkinFade = 0x178;
+        constexpr uint32_t kDefaultLight = kGp - 0x2fa0, kDefaultStrength = kGp - 0x2f90; // 0x184200
+
+        uint64_t read64(const uint8_t *rdram, uint32_t address)
+        {
+            uint64_t v;
+            std::memcpy(&v, rdram + (address & kMask), 8);
+            return v;
+        }
+
+        // ROTK_3D_TRACE=1: per second, the nodes drawn and missing; 2: what is missing, by name.
+        int traceLevel()
+        {
+            static const int level = [] { const char *e = env("ROTK_3D_TRACE"); return e ? std::atoi(e) : 0; }();
+            return level;
+        }
+
+        uint32_t frame(const uint8_t *rdram) { return read32(rdram, kGp + 0x1f18); }
+
+        const std::string &meshDir()
+        {
+            static const std::string dir = [] { const char *e = env("ROTK_MESH_DIR"); return std::string(e && *e ? e : ROTK_MESH_DIR); }();
+            return dir;
+        }
+
+        // ---- The converted meshes (tools/rotk_meshes.py, format in its docstring) ----------------------------------------
+        constexpr uint32_t kNoTexture = 0xffffffffu, kThroughPointer = 0x80000000u;
+
+        struct Batch
+        {
+            uint64_t texture = 0;           // the texture's name on the disc (traces)
+            uint32_t source = kNoTexture;   // where the TEX0 the game wrote is, in the resource's payload
+            uint16_t prim = 0;
+            uint8_t colourMode = 0; // 0 RGBA, 2 RGBA animated (shader type 4)
+            std::vector<std::pair<uint8_t, uint64_t>> registers;
+            std::vector<bozo::render::Vertex> vertices;
+            std::vector<uint8_t> adc;
+            std::vector<uint32_t> colours;
+            std::vector<std::array<int16_t, 4>> deltas;
+            std::vector<uint8_t> weightIndex;
+            // Skinned: the section (its bit in the visibility mask), per vertex the normal and four bones with weights.
+            uint32_t section = 0;
+            std::vector<std::array<float, 3>> normals;
+            std::vector<std::array<uint8_t, 4>> bones;
+            std::vector<std::array<float, 4>> weights;
+            // The vertices' bounding box (found on first use): a box wholly inside the depth range needs no clipping.
+            mutable bool boundsKnown = false;
+            mutable float lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
+            // Texture coordinates wholly within [0, 1] on that axis: no wrap needed there.
+            mutable bool insideU = false, insideV = false;
+            mutable bool uvKnown = false;
+        };
+
+        struct Node
+        {
+            int8_t shader = 0;
+            uint8_t kind = 0; // 0 static, 2 nothing to draw, 3 skinned
+            uint16_t number = 0;
+            std::vector<uint32_t> colours; // no indexed colours in this game
+            std::vector<Batch> batches;
+            mutable int maxBone = -1; // the highest bone index (found on first draw)
+            uint32_t geoOffset = 0, geoLength = 0;
+            std::vector<uint32_t> geoBlocks;
+        };
+
+        struct Mesh
+        {
+            std::string name; // "ter  101" (traces)
+            std::unordered_map<uint32_t, Node> byOffset; // record offset -> node
+        };
+
+        template <typename T> bool get(FILE *f, T &v) { return std::fread(&v, sizeof(T), 1, f) == 1; }
+
+        bool readBatch(FILE *f, Batch &batch, bool skinned)
+        {
+            uint8_t registerCount = 0;
+            uint32_t count = 0;
+            bool ok = get(f, batch.texture) && get(f, batch.source) && get(f, batch.prim) && get(f, batch.colourMode) &&
+                      get(f, registerCount) && get(f, count) && count < 0x100000u;
+            for (uint32_t r = 0; ok && r < registerCount; ++r)
+            {
+                uint8_t reg = 0, pad[7];
+                uint64_t value = 0;
+                ok = get(f, reg) && std::fread(pad, 1, 7, f) == 7 && get(f, value);
+                batch.registers.emplace_back(reg, value);
+            }
+            if (!ok)
+                return false;
+            batch.vertices.resize(count);
+            batch.adc.resize(count);
+            batch.colours.resize(count);
+            if (skinned)
+            {
+                batch.normals.resize(count);
+                batch.bones.resize(count);
+                batch.weights.resize(count);
+            }
+            for (uint32_t v = 0; ok && v < count; ++v)
+            {
+                bozo::render::Vertex &out = batch.vertices[v];
+                uint8_t pad[7];
+                if (skinned)
+                {
+                    float p[8];
+                    ok = std::fread(p, 4, 8, f) == 8 && get(f, batch.colours[v]) && std::fread(batch.bones[v].data(), 1, 4, f) == 4 &&
+                         std::fread(batch.weights[v].data(), 4, 4, f) == 4 && get(f, batch.adc[v]) && std::fread(pad, 1, 7, f) == 7;
+                    out.x = p[0], out.y = p[1], out.z = p[2], out.u = p[6], out.v = p[7];
+                    batch.normals[v] = {p[3], p[4], p[5]};
+                }
+                else
+                {
+                    float p[5];
+                    ok = std::fread(p, 4, 5, f) == 5 && get(f, batch.colours[v]) && get(f, batch.adc[v]) && std::fread(pad, 1, 3, f) == 3;
+                    out.x = p[0], out.y = p[1], out.z = p[2], out.u = p[3], out.v = p[4];
+                }
+            }
+            if (ok && batch.colourMode == 2)
+            {
+                batch.deltas.resize(count);
+                batch.weightIndex.resize(count);
+                for (uint32_t v = 0; ok && v < count; ++v)
+                {
+                    uint8_t pad[3];
+                    ok = std::fread(batch.deltas[v].data(), 2, 4, f) == 4 && get(f, batch.weightIndex[v]) && std::fread(pad, 1, 3, f) == 3;
+                    batch.weightIndex[v] &= 3u;
+                }
+            }
+            return ok;
+        }
+
+        std::shared_ptr<const Mesh> loadMesh(uint32_t file)
+        {
+            char name[16];
+            std::snprintf(name, sizeof(name), "/%05u.mesh", file);
+            FILE *f = std::fopen((meshDir() + name).c_str(), "rb");
+            if (!f)
+                return nullptr;
+            auto mesh = std::make_shared<Mesh>();
+            char magic[4], type[5] = {};
+            uint32_t version = 0, nodes = 0, index = 0, size = 0;
+            bool ok = std::fread(magic, 1, 4, f) == 4 && std::memcmp(magic, "ROTM", 4) == 0 && get(f, version) && version == 1 &&
+                      get(f, nodes) && std::fread(type, 1, 4, f) == 4 && get(f, index) && get(f, size);
+            mesh->name = std::string(type) + " " + std::to_string(index);
+            for (uint32_t n = 0; ok && n < nodes; ++n)
+            {
+                Node node;
+                uint32_t offset = 0, batchCount = 0, blocks = 0;
+                ok = get(f, offset) && get(f, node.shader) && get(f, node.kind) && get(f, node.number) && get(f, batchCount) &&
+                     get(f, node.geoOffset) && get(f, node.geoLength) && get(f, blocks) && blocks == (node.geoLength + 511) / 512;
+                if (!ok)
+                    break;
+                node.geoBlocks.resize(blocks);
+                ok = std::fread(node.geoBlocks.data(), 4, blocks, f) == blocks;
+                uint32_t sections = 1;
+                if (ok && node.kind == 3)
+                    ok = get(f, sections);
+                for (uint32_t s = 0; ok && s < sections; ++s)
+                {
+                    uint32_t section = 0;
+                    if (node.kind == 3)
+                        ok = get(f, section) && get(f, batchCount);
+                    for (uint32_t b = 0; ok && b < batchCount; ++b)
+                    {
+                        Batch batch;
+                        batch.section = section;
+                        ok = readBatch(f, batch, node.kind == 3);
+                        node.batches.push_back(std::move(batch));
+                    }
+                }
+                mesh->byOffset.emplace(offset, std::move(node));
+            }
+            std::fclose(f);
+            if (!ok)
+                std::fprintf(stderr, "[rotk:3d] %s%s: truncated or malformed\n", meshDir().c_str(), name);
+            return ok ? mesh : nullptr;
+        }
+
+        // CRC-32 (zlib's: reflected, polynomial 0xedb88320) of n bytes of RAM from `address`.
+        uint32_t crc32(const uint8_t *rdram, uint32_t address, uint32_t n)
+        {
+            static const auto table = []
+            {
+                std::array<uint32_t, 256> t{};
+                for (uint32_t i = 0; i < 256; ++i)
+                {
+                    uint32_t c = i;
+                    for (int k = 0; k < 8; ++k)
+                        c = (c & 1) ? 0xedb88320u ^ (c >> 1) : c >> 1;
+                    t[i] = c;
+                }
+                return t;
+            }();
+            uint32_t c = 0xffffffffu;
+            for (uint32_t i = 0; i < n; ++i)
+                c = table[(c ^ rdram[(address + i) & 0x1ffffffu]) & 0xffu] ^ (c >> 8);
+            return c ^ 0xffffffffu;
+        }
+
+        // How many 512-byte blocks of a mesh's geometry the resource at `payload` still has as they were on the disc: the
+        // game writes TEX0 and TEX1 into static geometry and pointers into a skin's tables, nothing else.
+        uint32_t geometryScore(const uint8_t *rdram, const Mesh &m, uint32_t payload)
+        {
+            uint32_t score = 0;
+            for (const auto &[offset, node] : m.byOffset)
+                for (uint32_t b = 0; b < node.geoBlocks.size(); ++b)
+                {
+                    const uint32_t at = b * 512, n = std::min<uint32_t>(512, node.geoLength - at);
+                    if (crc32(rdram, payload + node.geoOffset + at, n) == node.geoBlocks[b])
+                        ++score;
+                }
+            return score;
+        }
+
+        // meshes.idx: (node count, size word, slot count) of a resource's header -> the meshes with that header.
+        const std::map<std::tuple<uint32_t, uint32_t, uint32_t>, std::vector<uint32_t>> &meshIndex()
+        {
+            static const auto index = []
+            {
+                std::map<std::tuple<uint32_t, uint32_t, uint32_t>, std::vector<uint32_t>> i;
+                FILE *f = std::fopen((meshDir() + "/meshes.idx").c_str(), "rb");
+                char magic[4];
+                uint32_t count = 0, e[5];
+                if (f && std::fread(magic, 1, 4, f) == 4 && std::memcmp(magic, "ROTI", 4) == 0 && get(f, count))
+                    for (uint32_t n = 0; n < count && std::fread(e, 4, 5, f) == 5; ++n)
+                        i[{e[1], e[2], e[3]}].push_back(e[0]);
+                else
+                    std::fprintf(stderr, "[rotk:3d] no converted meshes at %s (tools/rotk_meshes.py)\n", meshDir().c_str());
+                if (f)
+                    std::fclose(f);
+                return i;
+            }();
+            return index;
+        }
+
+        // The mesh resources seen in memory: a node's record -> its resource's payload, a payload -> its mesh. Dropped when
+        // one is created (0x13ecd0) or a save state is loaded.
+        std::unordered_map<uint32_t, uint32_t> g_payloadOf;
+        std::unordered_map<uint32_t, std::shared_ptr<const Mesh>> g_meshAt;
+
+        // The payload a record lies in: its container's header ("OBF ", version 0x104), found back from the record (the
+        // resources are 128-byte aligned in memory). 0 when there is none.
+        uint32_t payloadOf(const uint8_t *rdram, uint32_t record)
+        {
+            if (const auto it = g_payloadOf.find(record); it != g_payloadOf.end())
+                return it->second;
+            uint32_t found = 0;
+            for (uint32_t at = record & kMask & ~0x7fu, n = 0; at >= 0x100000u && n < 0x4000u && !found; at -= 0x80u, ++n)
+                if (read32(rdram, at) == 0x2046424fu && read32(rdram, at + 4) == 0x104u && read32(rdram, at + 8) == 0x44414548u)
+                    found = at;
+            return g_payloadOf[record] = found;
+        }
+
+        const Mesh *meshAt(const uint8_t *rdram, uint32_t payload)
+        {
+            if (const auto it = g_meshAt.find(payload); it != g_meshAt.end())
+                return it->second.get();
+            static std::unordered_map<uint32_t, std::shared_ptr<const Mesh>> loaded; // by file number, kept
+            const auto key = std::make_tuple(read32(rdram, payload + 0x10) & 0xffffu, read32(rdram, payload + 0x14),
+                                             read32(rdram, payload + 0x18));
+            std::shared_ptr<const Mesh> best;
+            uint32_t bestScore = 0;
+            if (const auto it = meshIndex().find(key); it != meshIndex().end())
+                for (uint32_t file : it->second)
+                {
+                    auto &mesh = loaded[file];
+                    if (!mesh)
+                        mesh = loadMesh(file);
+                    if (!mesh)
+                        continue;
+                    const uint32_t score = it->second.size() == 1 ? 1 : geometryScore(rdram, *mesh, payload);
+                    if (!best || score > bestScore)
+                        best = mesh, bestScore = score;
+                }
+            if (!best && traceLevel() >= 1)
+                std::printf("[rotk:3d] frame %u: the mesh at %x (%u nodes, size %x, %u slots) is not converted\n", frame(rdram), payload,
+                            std::get<0>(key), std::get<1>(key), std::get<2>(key));
+            else if (traceLevel() >= 2)
+                std::printf("[rotk:3d] frame %u: mesh at %x is %s\n", frame(rdram), payload, best->name.c_str());
+            return (g_meshAt[payload] = std::move(best)).get();
+        }
+
+        void forgetMeshes()
+        {
+            g_payloadOf.clear();
+            g_meshAt.clear();
+        }
+
+        // ---- Drawing -----------------------------------------------------------------------------------------------------
+        // a * b (column-major 4x4: column c is m[4c..4c+3], p' = M p).
+        void multiply(const float a[16], const float b[16], float out[16])
+        {
+            for (int c = 0; c < 4; ++c)
+                for (int r = 0; r < 4; ++r)
+                    out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+        }
+
+        uint32_t g_frameSeen = 0, g_drawn = 0, g_missing = 0, g_offscreen = 0, g_untextured = 0, g_skins = 0;
+
+        void count(const uint8_t *rdram, uint32_t &which)
+        {
+            if (traceLevel() >= 1 && frame(rdram) != g_frameSeen)
+            {
+                if (g_frameSeen % 60 == 0 && (g_drawn || g_missing || g_skins))
+                    std::printf("[rotk:3d] frame %u: %u nodes drawn, %u skins, %u without a mesh, %u off-screen, %u batches without their texture\n",
+                                g_frameSeen, g_drawn, g_skins, g_missing, g_offscreen, g_untextured);
+                g_frameSeen = frame(rdram);
+                g_drawn = g_missing = g_offscreen = g_untextured = g_skins = 0;
+            }
+            ++which;
+        }
+
+        // The VU programs only send triangles that land inside the GS's guard band and Z range (ADC otherwise; the
+        // nodes that reach the camera go through the clipping programs). The renderer divides z by w per vertex and
+        // wraps GS Z past its range as the GS does, so a triangle reaching behind the camera or past the near Z gets a
+        // wrong depth and disappears. Cut here instead, in clip space where the planes are linear: w > 0, the GS Z
+        // (z / w) >= 0 and <= the 24-bit range.
+        // The range kept is the GS's 24 bits less a margin: a cut vertex lands on the plane, and the renderer computes
+        // its Z again as z / w in floats. There w is small (0.07 in the forest) and comes out of a sum of terms in the
+        // hundreds, so its last bits move Z by thousands of units; on the maximum itself some vertices came out past
+        // it, where the renderer wraps Z as the GS does, to the far end. The triangle's depth went wrong, and the coarse
+        // ground under the forest's grass layer showed through at the camera's feet for single frames as the camera
+        // moved (issue #5). 1/64 of the range off the near end: a few millimetres of world in front of the lens.
+        constexpr float kDepthClip = 16777215.0f * (1.0f - 1.0f / 64.0f);
+        void clipToDepthRange(std::vector<bozo::render::Vertex> &triangles, const float m[16])
+        {
+            constexpr float kWMin = 1.0e-3f;
+            const auto distance = [m](const bozo::render::Vertex &v, int plane)
+            {
+                const float w = m[3] * v.x + m[7] * v.y + m[11] * v.z + m[15];
+                if (plane == 0)
+                    return w - kWMin;
+                const float z = m[2] * v.x + m[6] * v.y + m[10] * v.z + m[14];
+                return plane == 1 ? z : kDepthClip * w - z;
+            };
+            bool change = false;
+            for (size_t i = 0; i < triangles.size() && !change; ++i)
+                for (int p = 0; p < 3 && !change; ++p)
+                    change = !(distance(triangles[i], p) >= 0.0f);
+            if (!change)
+                return;
+            const auto lerp = [](const bozo::render::Vertex &a, const bozo::render::Vertex &b, float t)
+            {
+                bozo::render::Vertex o = a;
+                o.x = a.x + t * (b.x - a.x), o.y = a.y + t * (b.y - a.y), o.z = a.z + t * (b.z - a.z);
+                o.u = a.u + t * (b.u - a.u), o.v = a.v + t * (b.v - a.v), o.fog = a.fog + t * (b.fog - a.fog);
+                o.q = a.q + t * (b.q - a.q);
+                uint32_t rgba = 0;
+                for (int ch = 0; ch < 32; ch += 8)
+                {
+                    const float ca = static_cast<float>((a.rgba >> ch) & 0xffu), cb = static_cast<float>((b.rgba >> ch) & 0xffu);
+                    rgba |= static_cast<uint32_t>(std::lround(ca + t * (cb - ca))) << ch;
+                }
+                o.rgba = rgba;
+                return o;
+            };
+            thread_local std::vector<bozo::render::Vertex> out; // reused (swapped with the caller's buffer), per thread
+            out.clear();
+            out.reserve(triangles.size());
+            for (size_t t = 0; t + 2 < triangles.size(); t += 3)
+            {
+                bozo::render::Vertex poly[12], next[12];
+                int n = 3;
+                for (int k = 0; k < 3; ++k)
+                    poly[k] = triangles[t + static_cast<size_t>(k)];
+                for (int p = 0; p < 3 && n >= 3; ++p)
+                {
+                    float d[12];
+                    bool allIn = true;
+                    for (int k = 0; k < n; ++k)
+                        allIn = (d[k] = distance(poly[k], p)) >= 0.0f && allIn;
+                    if (allIn)
+                        continue;
+                    int n2 = 0;
+                    for (int k = 0; k < n && n2 < 11; ++k)
+                    {
+                        const int k1 = (k + 1) % n;
+                        if (d[k] >= 0.0f)
+                            next[n2++] = poly[k];
+                        // The cut always from the inside vertex: two triangles sharing an edge walk it in opposite
+                        // directions, and computed each way the cut point can differ in its last bits (a sliver drawn
+                        // twice or not at all). No capture changed with it.
+                        if (d[k] >= 0.0f && !(d[k1] >= 0.0f))
+                            next[n2++] = lerp(poly[k], poly[k1], d[k] / (d[k] - d[k1]));
+                        else if (!(d[k] >= 0.0f) && d[k1] >= 0.0f)
+                            next[n2++] = lerp(poly[k1], poly[k], d[k1] / (d[k1] - d[k]));
+                    }
+                    for (int k = 0; k < n2; ++k)
+                        poly[k] = next[k];
+                    n = n2;
+                }
+                for (int f = 1; f + 1 < n; ++f)
+                    out.insert(out.end(), {poly[0], poly[f], poly[f + 1]});
+            }
+            triangles.swap(out);
+        }
+
+        // Whether the box lo..hi lies wholly inside clipToDepthRange's planes (w > kWMin, 0 <= z <= the 24-bit range
+        // x w): the planes are linear in position, so its eight corners decide.
+        bool boxInsideDepthRange(const float lo[3], const float hi[3], const float m[16])
+        {
+            constexpr float kWMin = 1.0e-3f;
+            for (int c = 0; c < 8; ++c)
+            {
+                const float x = (c & 1) ? hi[0] : lo[0], y = (c & 2) ? hi[1] : lo[1], z = (c & 4) ? hi[2] : lo[2];
+                const float w = m[3] * x + m[7] * y + m[11] * z + m[15];
+                const float gz = m[2] * x + m[6] * y + m[10] * z + m[14];
+                if (!(w - kWMin >= 0.0f && gz >= 0.0f && kDepthClip * w - gz >= 0.0f))
+                    return false;
+            }
+            return true;
+        }
+
+        // ---- The draw queue: the per-vertex work off the game thread ----
+        //
+        // The 3D draws go to the renderer in the game's order, but their vertex work (a static batch's colours, fog,
+        // triangles and clipping; later the skinning) is a job run by a pool of workers. The game thread records each
+        // draw (its material, matrix, texture and what the job needs, copied out of RAM where RAM can change), and the
+        // queue is flushed, its jobs run in parallel and its draws submitted in order, before any other use of the
+        // renderer (the 2D, the screen filters, the frame's end: rotk::flushDraws). Ready draws (vertices already built)
+        // queue as they are. ROTK_DRAW_THREADS=<n> sets the workers (0: the jobs run on the game thread at the flush).
+        void transformPoint(const float m[16], const float in[3], float w, float out[3]);
+
+        struct Deferred
+        {
+            bozo::render::Material material;
+            float matrix[16];
+            std::shared_ptr<const bozo::render::Texture> texture;
+            std::vector<bozo::render::Vertex> vertices; // the job's output, or the ready draw's
+            // A static batch (drawNode): its source data stays in the mesh cache for the program's life.
+            const Batch *batch = nullptr;
+            const Node *node = nullptr;
+            float fogK = 0.0f;
+            bool fogged = false, clip = false;
+            // Set 1's texture animation (shader type 5): added to every vertex's s / t.
+            float stShift[2] = {0.0f, 0.0f};
+            bool fullWidth = false; // covers the whole picture: widescreen does not squeeze it
+            // Shader type 4's colour animation: VU 4..7's w (DS+0x5cc + 0x10 i, the set-up 0x2201a8's doubled
+            // instance values) and VU 130.y less 8388608 (DS+0x534: 128).
+            float colourWeights[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            float colourBias = 128.0f;
+            // A skinned batch (drawSkin): the batch, its draw's inputs (SkinInputs, by index), and for the silhouette
+            // pass the fog colour its vertices take.
+            const Batch *skin = nullptr;
+            size_t skinInputs = 0;
+            bool silhouette = false;
+            uint32_t silhouetteColour = 0;
+            // A second pass over the same vertices (the skins' alpha split): the entry whose vertices it draws.
+            long copyFrom = -1;
+            // The object it belongs to, stable from one game frame to the next (Renderer::setKey: a window frame rate
+            // above the game's draws it between its two frames' matrices); 0 none (drawn as the newest frame has it).
+            uint64_t key = 0, base = 0; // base: what alike instances share (Renderer::setKey's)
+            // Screen-space triangles tracked from one game frame to the next (Renderer::drawTracked): one id per
+            // triangle (0: none); empty for an ordinary draw.
+            std::vector<uint64_t> ids;
+        };
+
+        // A skinned draw's inputs, copied out of RAM when it is recorded: the bones it uses, W, the lighting, the fade.
+        struct SkinInputs
+        {
+            std::vector<std::array<float, 16>> bones;
+            float w[16];
+            float lighting[10][3];
+            uint32_t fade = 0;
+            bool fresh = true; // false: the node's own bind pose (the bones are the identity)
+        };
+
+        // The skinning of drawSkin's batches (the same arithmetic): each vertex blended by its four bones, lit on its
+        // world-space normal, then the triangles and the clipping.
+        void buildSkinBatch(Deferred &d, const SkinInputs &in)
+        {
+            static const std::array<float, 16> identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            const Batch &batch = *d.skin;
+            const uint32_t type = batch.prim & 7u;
+            thread_local std::vector<bozo::render::Vertex> skinned;
+            skinned = batch.vertices;
+            for (size_t v = 0; v < skinned.size(); ++v)
+            {
+                float p[3] = {}, n[3] = {};
+                const float inPos[3] = {batch.vertices[v].x, batch.vertices[v].y, batch.vertices[v].z};
+                for (int k = 0; k < 4; ++k)
+                {
+                    const float weight = batch.weights[v][k];
+                    if (weight == 0.0f)
+                        continue;
+                    const uint8_t b = batch.bones[v][k];
+                    const auto &m = in.fresh && b < in.bones.size() ? in.bones[b] : identity;
+                    float bp[3], bn[3];
+                    transformPoint(m.data(), inPos, 1.0f, bp);
+                    transformPoint(m.data(), batch.normals[v].data(), 0.0f, bn);
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        p[c] += weight * bp[c];
+                        n[c] += weight * bn[c];
+                    }
+                }
+                skinned[v].x = p[0];
+                skinned[v].y = p[1];
+                skinned[v].z = p[2];
+                float wn[3];
+                transformPoint(in.w, n, 0.0f, wn);
+                const float len = std::sqrt(wn[0] * wn[0] + wn[1] * wn[1] + wn[2] * wn[2]);
+                if (len > 0.0f)
+                    for (float &c : wn)
+                        c /= len;
+                const float terms[10] = {1.0f, wn[0] * wn[0], wn[1] * wn[1], wn[2] * wn[2], wn[0] * wn[1],
+                                         wn[0] * wn[2], wn[1] * wn[2], wn[0], wn[1], wn[2]};
+                uint32_t rgba = 0;
+                for (int c = 0; c < 3; ++c)
+                {
+                    float light = 0.0f;
+                    for (int k = 0; k < 10; ++k)
+                        light += in.lighting[k][c] * terms[k];
+                    const float value = static_cast<float>((batch.colours[v] >> (c * 8)) & 0xffu) * (light > 0.0f ? light : 0.0f);
+                    rgba |= static_cast<uint32_t>(value < 255.0f ? value : 255.0f) << (c * 8);
+                }
+                const uint32_t alpha = ((batch.colours[v] >> 24) & 0xffu) * in.fade / 0x80u;
+                skinned[v].rgba = rgba | std::min<uint32_t>(alpha, 0xffu) << 24;
+            }
+            std::vector<bozo::render::Vertex> &triangles = d.vertices;
+            triangles.clear();
+            for (size_t i = 2; i < skinned.size(); ++i)
+            {
+                if (batch.adc[i])
+                    continue;
+                if (type == 3)
+                {
+                    if (i % 3 == 2)
+                        triangles.insert(triangles.end(), {skinned[i - 2], skinned[i - 1], skinned[i]});
+                }
+                else if (type == 4)
+                    triangles.insert(triangles.end(), {skinned[i - 2], skinned[i - 1], skinned[i]});
+                else
+                    triangles.insert(triangles.end(), {skinned[0], skinned[i - 1], skinned[i]});
+            }
+            if (!triangles.empty())
+                clipToDepthRange(triangles, d.matrix);
+            if (d.silhouette)
+                for (auto &v : triangles)
+                    v.rgba = (v.rgba & 0xff000000u) | d.silhouetteColour;
+        }
+
+        void buildStaticBatch(Deferred &d)
+        {
+            const Batch &batch = *d.batch;
+            const Node &node = *d.node;
+            const uint32_t type = batch.prim & 7u;
+            const float *matrix = d.matrix;
+            thread_local std::vector<bozo::render::Vertex> v;
+            v.assign(batch.vertices.begin(), batch.vertices.end());
+            for (size_t i = 0; i < v.size(); ++i)
+            {
+                const uint32_t c = batch.colours[i];
+                v[i].u += d.stShift[0];
+                v[i].v += d.stShift[1];
+                v[i].rgba = batch.colourMode == 1 ? (node.colours.empty() ? 0x80808080u : node.colours[c & 0xffu]) : c;
+                // Set 0's program 0x3b38 (type 4): RGBA = colour + (delta - bias) x weight, FTOI0 (truncated), the GS
+                // keeping each field's low byte.
+                if (batch.colourMode == 2)
+                {
+                    const float w = d.colourWeights[batch.weightIndex[i]];
+                    uint32_t rgba = 0;
+                    for (int k = 0; k < 4; ++k)
+                    {
+                        const float base = static_cast<float>((c >> (k * 8)) & 0xffu);
+                        const float value = base + (static_cast<float>(batch.deltas[i][k]) - d.colourBias) * w;
+                        rgba |= (static_cast<uint32_t>(static_cast<int32_t>(value)) & 0xffu) << (k * 8);
+                    }
+                    v[i].rgba = rgba;
+                }
+                // The VU programs' fog (fog_spec 1): F = min(K / clip.w, 255), K = DS+0x54c; GS F 255 = no fog.
+                if (d.fogged)
+                {
+                    const float w = matrix[3] * v[i].x + matrix[7] * v[i].y + matrix[11] * v[i].z + matrix[15];
+                    const float f = d.fogK / w;
+                    v[i].fog = w > 0.0f ? (f < 255.0f ? f : 255.0f) / 255.0f : 1.0f;
+                }
+            }
+            std::vector<bozo::render::Vertex> &triangles = d.vertices;
+            triangles.clear();
+            for (size_t i = 2; i < v.size(); ++i)
+            {
+                if (batch.adc[i])
+                    continue;
+                if (type == 3)
+                {
+                    if (i % 3 == 2)
+                        triangles.insert(triangles.end(), {v[i - 2], v[i - 1], v[i]});
+                }
+                else if (type == 4)
+                    triangles.insert(triangles.end(), {v[i - 2], v[i - 1], v[i]});
+                else
+                    triangles.insert(triangles.end(), {v[0], v[i - 1], v[i]});
+            }
+            if (d.clip && !triangles.empty())
+                clipToDepthRange(triangles, matrix);
+        }
+
+        class DrawQueue
+        {
+        public:
+            DrawQueue()
+            {
+                const char *n = env("ROTK_DRAW_THREADS");
+                const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
+                const unsigned want = n ? static_cast<unsigned>(std::atoi(n)) : std::min(6u, cores > 4u ? cores / 2u : 1u);
+                for (unsigned i = 0; i < want; ++i)
+                    m_workers.emplace_back([this] { work(); });
+            }
+            ~DrawQueue()
+            {
+                {
+                    std::lock_guard lock(m_mutex);
+                    m_stop = true;
+                }
+                m_wake.notify_all();
+                for (auto &t : m_workers)
+                    t.join();
+            }
+
+            // The next entry, in order; `job`: its vertices come from a job (a static batch), else they are set now.
+            Deferred &push(bool job)
+            {
+                if (m_count == m_entries.size())
+                    m_entries.emplace_back();
+                Deferred &d = m_entries[m_count++];
+                d.batch = nullptr;
+                d.node = nullptr;
+                d.stShift[0] = d.stShift[1] = 0.0f; // else a static draw keeps the last animated one's (issue #57)
+                d.fullWidth = false;
+                d.skin = nullptr;
+                d.silhouette = false;
+                d.copyFrom = -1;
+                d.key = m_key;
+                d.base = m_base;
+                d.ids.clear();
+                m_jobs += job ? 1 : 0;
+                return d;
+            }
+            // The key push() gives the entries that follow (0: none), and what alike instances share (0: the key).
+            void setKey(uint64_t key, uint64_t base = 0)
+            {
+                m_key = key;
+                m_base = base;
+            }
+            long index(const Deferred &d) const { return static_cast<long>(&d - m_entries.data()); }
+            Deferred &lastEntry() { return m_entries[m_count - 1]; }
+
+            // A skinned draw's inputs, kept until the flush (by index: the pool grows).
+            size_t pushSkinInputs()
+            {
+                if (m_skinCount == m_skins.size())
+                    m_skins.emplace_back();
+                return m_skinCount++;
+            }
+            SkinInputs &skinInputs(size_t i) { return m_skins[i]; }
+
+            void flush()
+            {
+                if (m_count == 0)
+                    return;
+                if (m_jobs > 0)
+                    runJobs();
+                auto &renderer = bozo::render::Renderer::instance();
+                uint64_t lastKey = 0;
+                renderer.setKey(0);
+                for (size_t i = 0; i < m_count; ++i)
+                {
+                    Deferred &d = m_entries[i];
+                    const auto &vertices = d.copyFrom >= 0 ? m_entries[static_cast<size_t>(d.copyFrom)].vertices : d.vertices;
+                    // Widescreen: x' = 2048 + (x - 2048) 3/4 after the projection, i.e. row 0 = 3/4 row 0 + 512 row 3.
+                    if (widescreen() && !d.fullWidth)
+                        for (int c = 0; c < 4; ++c)
+                            d.matrix[4 * c] = kWideSqueeze * d.matrix[4 * c] + 2048.0f * (1.0f - kWideSqueeze) * d.matrix[4 * c + 3];
+                    if (!vertices.empty())
+                    {
+                        if (d.key != lastKey)
+                            renderer.setKey(lastKey = d.key, d.base);
+                        if (!d.ids.empty() && d.ids.size() * 3 == vertices.size())
+                        {
+                            // Tracked draws are in screen space (no matrix): widescreen's squeeze on the vertices.
+                            const bozo::render::Vertex *v = vertices.data();
+                            static std::vector<bozo::render::Vertex> wide;
+                            if (widescreen())
+                            {
+                                wide.assign(vertices.begin(), vertices.end());
+                                for (auto &q : wide)
+                                    q.x = wideX(q.x);
+                                v = wide.data();
+                            }
+                            renderer.drawTracked(d.material, v, static_cast<uint32_t>(vertices.size()), d.texture, d.ids.data());
+                        }
+                        else
+                            renderer.draw(d.material, d.matrix, vertices.data(), static_cast<uint32_t>(vertices.size()), d.texture);
+                    }
+                    d.texture.reset();
+                }
+                renderer.setKey(0); // the 2D and the screen filters that follow: not interpolated
+                m_count = 0;
+                m_jobs = 0;
+                m_skinCount = 0;
+            }
+
+        private:
+            // The entries [0, m_count) shared out: the workers and the game thread take them by index until none is
+            // left. m_total is what the takers compare with: 0 outside a run, so a worker late out of the last run
+            // never touches entries the game thread is filling.
+            void runJobs()
+            {
+                m_done.store(0);
+                m_total.store(m_count);
+                m_next.store(0);
+                if (!m_workers.empty())
+                {
+                    {
+                        std::lock_guard lock(m_mutex);
+                        ++m_generation;
+                    }
+                    m_wake.notify_all();
+                }
+                drain();
+                if (!m_workers.empty())
+                {
+                    std::unique_lock lock(m_mutex);
+                    m_finished.wait(lock, [&] { return m_done.load() >= m_count; });
+                }
+                m_total.store(0);
+            }
+            void drain()
+            {
+                for (;;)
+                {
+                    const size_t i = m_next.fetch_add(1);
+                    if (i >= m_total.load())
+                        return;
+                    Deferred &d = m_entries[i];
+                    if (d.batch)
+                        buildStaticBatch(d);
+                    else if (d.skin)
+                        buildSkinBatch(d, m_skins[d.skinInputs]);
+                    if (m_done.fetch_add(1) + 1 >= m_total.load())
+                    {
+                        std::lock_guard lock(m_mutex);
+                        m_finished.notify_all();
+                    }
+                }
+            }
+            void work()
+            {
+                uint64_t seen = 0;
+                for (;;)
+                {
+                    {
+                        std::unique_lock lock(m_mutex);
+                        m_wake.wait(lock, [&] { return m_stop || m_generation != seen; });
+                        if (m_stop)
+                            return;
+                        seen = m_generation;
+                    }
+                    drain();
+                }
+            }
+
+            std::vector<Deferred> m_entries; // reused: their vertex buffers keep their capacity
+            size_t m_count = 0;
+            std::vector<SkinInputs> m_skins;
+            size_t m_skinCount = 0;
+            int m_jobs = 0;
+            std::vector<std::thread> m_workers;
+            std::mutex m_mutex;
+            std::condition_variable m_wake, m_finished;
+            uint64_t m_generation = 0;
+            bool m_stop = false;
+            uint64_t m_key = 0, m_base = 0;
+            std::atomic<size_t> m_next{0}, m_done{0}, m_total{0};
+        };
+
+        DrawQueue &drawQueue()
+        {
+            static DrawQueue queue;
+            return queue;
+        }
+
+        // A draw whose vertices are ready, queued in order (the vertices copied).
+        void queueDraw(const bozo::render::Material &material, const float matrix[16], const bozo::render::Vertex *vertices,
+                       uint32_t count, std::shared_ptr<const bozo::render::Texture> texture = nullptr)
+        {
+            if (count == 0)
+                return;
+            Deferred &d = drawQueue().push(false);
+            d.material = material;
+            std::memcpy(d.matrix, matrix, sizeof(d.matrix));
+            d.texture = std::move(texture);
+            d.vertices.assign(vertices, vertices + count);
+        }
+
+        // Shader type 5's texture animation: the VU program reads the parameter qword P after each PRIM tag (kept by the
+        // converter as pseudo-registers 0xf0 = (x, y), 0xf1 = (z, w)) and adds floor(frac(P.xy x T) x P.z) x P.w to s and t,
+        // T = the time the set-up 0x14a980 stores at DS+0xb10 before the render.
+        void textureAnimation(const uint8_t *rdram, const Batch &batch, float shift[2])
+        {
+            uint64_t xy = 0, zw = 0;
+            bool found = false;
+            for (const auto &[reg, value] : batch.registers)
+                if (reg == 0xf0)
+                    xy = value, found = true;
+                else if (reg == 0xf1)
+                    zw = value;
+            if (!found)
+                return;
+            const auto asFloat = [](uint64_t bits)
+            {
+                const uint32_t low = static_cast<uint32_t>(bits);
+                float f;
+                std::memcpy(&f, &low, 4);
+                return f;
+            };
+            const float time = readFloat(rdram, read32(rdram, kDrawState) + kDsTime);
+            const float p[4] = {asFloat(xy), asFloat(xy >> 32), asFloat(zw), asFloat(zw >> 32)};
+            for (int c = 0; c < 2; ++c)
+            {
+                const float a = p[c] * time;
+                const float f = a - static_cast<float>(static_cast<int32_t>(a)); // FTOI0 truncates
+                shift[c] = static_cast<float>(static_cast<int32_t>(f * p[2])) * p[3];
+            }
+        }
+
+        // A key told apart from the same `base` drawn earlier in this game frame (its n-th draw: base ^ n x a large odd
+        // constant; the first keeps the base), so each draw of an object drawn several times has its own key.
+        uint64_t instanceKey(const uint8_t *rdram, uint64_t base)
+        {
+            static std::unordered_map<uint64_t, uint32_t> seen;
+            static uint32_t seenFrame = ~0u;
+            if (frame(rdram) != seenFrame)
+            {
+                seen.clear();
+                seenFrame = frame(rdram);
+            }
+            const uint32_t n = seen[base]++;
+            return n == 0 ? base : base ^ (static_cast<uint64_t>(n) * 0xc2b2ae3d27d4eb4full);
+        }
+
+        // instanceKey for a node drawn at screen point (x, y) that may be drawn several times a frame: each draw takes
+        // the key of the nearest unclaimed draw of that node the frame before, not of the draw at its rank. By rank, the
+        // battle's selection ring paired with another character's ring whenever the rings' number or order changed, and
+        // the frames between the game's drew it part way between the two: off its character's feet (issue #27, seen at
+        // more than 60 frames a second). A node drawn once keeps its plain key.
+        uint64_t instanceKeyNear(const uint8_t *rdram, uint64_t base, float x, float y)
+        {
+            struct Draw
+            {
+                float x, y;
+                uint64_t key;
+                bool claimed;
+            };
+            static std::unordered_map<uint64_t, std::vector<Draw>> before, now;
+            static uint32_t nowFrame = ~0u;
+            if (frame(rdram) != nowFrame)
+            {
+                before.swap(now);
+                now.clear();
+                nowFrame = frame(rdram);
+            }
+            auto &mine = now[base];
+            if (mine.size() >= 32) // a node drawn this often (foliage): by rank, the matching would cost too much
+            {
+                const uint64_t key = base ^ (static_cast<uint64_t>(mine.size()) * 0xc2b2ae3d27d4eb4full);
+                mine.push_back({x, y, key, true});
+                return key;
+            }
+            const auto taken = [&](uint64_t key)
+            {
+                return std::any_of(mine.begin(), mine.end(), [&](const Draw &d) { return d.key == key; });
+            };
+            uint64_t key = 0;
+            bool found = false;
+            if (auto prev = before.find(base); prev != before.end())
+            {
+                Draw *best = nullptr;
+                float bestDistance = 0.0f;
+                for (Draw &d : prev->second)
+                {
+                    const float distance = (d.x - x) * (d.x - x) + (d.y - y) * (d.y - y);
+                    if (!d.claimed && !taken(d.key) && (!best || distance < bestDistance))
+                    {
+                        best = &d;
+                        bestDistance = distance;
+                    }
+                }
+                if (best)
+                {
+                    best->claimed = true;
+                    key = best->key;
+                    found = true;
+                }
+            }
+            if (!found)
+                for (uint64_t n = 0;; ++n)
+                {
+                    key = n == 0 ? base : base ^ (n * 0xc2b2ae3d27d4eb4full);
+                    if (!taken(key))
+                        break;
+                }
+            mine.push_back({x, y, key, false});
+            return key;
+        }
+
+        // A batch's TEX1 as the game wrote it when it loaded the mesh (0 on the disc): 0xffffffc10000016c on the ground
+        // (three levels below the image, blended). The levels go through the renderer's GS LOD (-log2(1/w) 2^L + K), only
+        // with texture smoothing off ("as the console does"); the PC's smoothing keeps its own.
+        void gsTex1(uint64_t tex1, bozo::render::Material &material)
+        {
+            if (bozo::render::Renderer::instance().textureSmoothing() > 0)
+                return;
+            const uint32_t mxl = static_cast<uint32_t>((tex1 >> 2) & 7u), mmin = static_cast<uint32_t>((tex1 >> 6) & 7u);
+            if (mxl == 0u || mmin < 2u) // one level: what the batch draws already
+                return;
+            auto &mip = material.mipmap;
+            mip.levels = static_cast<uint8_t>(mxl);
+            mip.linearTexel = mmin == 4u || mmin == 5u;
+            mip.linearLevels = mmin == 3u || mmin == 5u;
+            mip.lod = (tex1 & 1u) ? bozo::render::Material::Mipmap::Lod::Fixed : bozo::render::Material::Mipmap::Lod::FromQ;
+            mip.shift = static_cast<uint8_t>((tex1 >> 19) & 3u);
+            const int32_t k = static_cast<int32_t>(static_cast<uint32_t>(tex1 >> 32) << 20) >> 20; // signed 12 bits, 7.4
+            mip.bias = static_cast<float>(k) / 16.0f;
+        }
+
+        // A solid texture the game draws without levels gets the GPU's own, chosen by the distance as the GS would: from the
+        // full image its distant texels change from frame to frame as the camera moves (The Third Age's issue #24; three
+        // levels and K -5 are its measured choice).
+        void distantLevels(bozo::render::Material &material)
+        {
+            auto &mip = material.mipmap;
+            if (mip.levels != 0u || bozo::render::Renderer::instance().textureSmoothing() > 0)
+                return;
+            mip.levels = 3;
+            mip.linearTexel = true;
+            mip.linearLevels = true;
+            mip.lod = bozo::render::Material::Mipmap::Lod::FromQ;
+            mip.shift = 0;
+            mip.bias = -5.0f;
+        }
+
+        // The TEX0 / TEX1 the game gave a batch, 0 without one.
+        uint64_t tex0Of(const uint8_t *rdram, uint32_t payload, const Batch &batch, uint64_t *tex1 = nullptr)
+        {
+            if (batch.source == kNoTexture)
+                return 0;
+            const uint32_t at = payload + (batch.source & ~kThroughPointer);
+            if (!(batch.source & kThroughPointer))
+                return read64(rdram, at);
+            const uint32_t binding = read32(rdram, at); // {u64 TEX0, u64 MIPTBP1, u64 TEX1}
+            if (binding < 0x100000u || binding >= 0x2000000u)
+                return 0;
+            if (tex1)
+                *tex1 = read64(rdram, binding + 0x10);
+            return read64(rdram, binding);
+        }
+
+        void missingTexture(const uint8_t *rdram, const Mesh &mesh, const Batch &batch, uint64_t tex0)
+        {
+            count(rdram, g_untextured);
+            if (traceLevel() < 2)
+                return;
+            static std::set<std::pair<uint64_t, uint64_t>> told;
+            char name[9] = {};
+            std::memcpy(name, &batch.texture, 8);
+            if (told.insert({batch.texture, tex0}).second)
+                std::printf("[rotk:3d] frame %u: %s: no texture '%s' at TBP0 %x PSM %x\n", frame(rdram), mesh.name.c_str(), name,
+                            static_cast<uint32_t>(tex0 & 0x3fffu), static_cast<uint32_t>((tex0 >> 20) & 0x3fu));
+        }
+
+        // The displayed frame is double-buffered at FBP 0 and 0x70; a pass into another target has its own camera.
+        bool intoFrame(const uint8_t *rdram)
+        {
+            const uint32_t fbp = read32(rdram, read32(rdram, kDrawState) + kDsFrame) & 0x1ffu;
+            return fbp == 0 || fbp == 0x70;
+        }
+
+        uint32_t renderContext(const uint8_t *rdram) { return read32(rdram, read32(rdram, kContext)); }
+
+        void drawNode(const uint8_t *rdram, const Mesh &mesh, const Node &node, uint32_t payload, const float matrix[16])
+        {
+            const uint32_t ds = read32(rdram, kDrawState);
+            const float fogK = readFloat(rdram, ds + kDsFogK);
+            const uint32_t fogColour = read32(rdram, ds + kDsFogColour) & 0xffffffu;
+            const uint64_t alphaNow = read64(rdram, ds + kDsAlpha), testNow = read64(rdram, ds + kDsTest);
+            const bool zWrites = ((read64(rdram, ds + kDsZbuf) >> 32) & 1u) == 0;
+            for (const Batch &batch : node.batches)
+            {
+                const uint32_t type = batch.prim & 7u;
+                if (type < 3 || type > 5 || batch.vertices.size() < 3)
+                    continue;
+                if (!batch.boundsKnown)
+                {
+                    for (int c = 0; c < 3; ++c)
+                        batch.lo[c] = 1e30f, batch.hi[c] = -1e30f;
+                    batch.insideU = batch.insideV = true;
+                    for (const auto &p : batch.vertices)
+                    {
+                        const float q[3] = {p.x, p.y, p.z};
+                        for (int c = 0; c < 3; ++c)
+                        {
+                            batch.lo[c] = std::fmin(batch.lo[c], q[c]);
+                            batch.hi[c] = std::fmax(batch.hi[c], q[c]);
+                        }
+                        batch.insideU = batch.insideU && p.u >= 0.0f && p.u <= 1.0f;
+                        batch.insideV = batch.insideV && p.v >= 0.0f && p.v <= 1.0f;
+                    }
+                    batch.boundsKnown = true;
+                }
+                const bool fogged = (batch.prim & 0x20u) != 0;
+                bozo::render::Material material;
+                material.depthTest = true;
+                // Z writes follow ZBUF_1's ZMSK, not PRIM.ABE: the scene is drawn blended with opaque texels, and a cut-out
+                // texel fails the alpha test, which writes nothing on the GS either.
+                material.depthWrite = zWrites;
+                material.blend = (batch.prim & 0x40u) ? bozo::render::Material::Blend::Alpha : bozo::render::Material::Blend::Opaque;
+                uint64_t alpha = alphaNow, test = testNow;
+                for (const auto &[reg, value] : batch.registers)
+                {
+                    if (reg == 0x42 || reg == 0x43) // ALPHA_1 / 2
+                        alpha = value;
+                    else if (reg == 0x47 || reg == 0x48) // TEST_1 / 2
+                        test = value;
+                    else if (reg == 0x08 || reg == 0x09) // CLAMP_1 / 2
+                    {
+                        material.clampU = (value & 3u) == 1u;
+                        material.clampV = ((value >> 2) & 3u) == 1u;
+                    }
+                    else if (reg == 0xf2) // TEX1, where the game wrote it
+                        gsTex1(read64(rdram, payload + static_cast<uint32_t>(value)), material);
+                }
+                if (batch.prim & 0x40u)
+                {
+                    material.gsBlend = true;
+                    material.blendA = static_cast<uint8_t>(alpha & 3u);
+                    material.blendB = static_cast<uint8_t>((alpha >> 2) & 3u);
+                    material.blendC = static_cast<uint8_t>((alpha >> 4) & 3u);
+                    material.blendD = static_cast<uint8_t>((alpha >> 6) & 3u);
+                    material.blendFix = static_cast<uint8_t>((alpha >> 32) & 0xffu);
+                }
+                if ((test & 0x10000u) && ((test >> 17) & 3u) == 1u) // ZTST ALWAYS
+                    material.depthTest = false;
+                if (test & 1u)
+                {
+                    material.alphaTest = true;
+                    material.alphaFunc = static_cast<bozo::render::Material::AlphaFunc>((test >> 1) & 7u);
+                    material.alphaRef = static_cast<uint8_t>((test >> 4) & 0xffu);
+                }
+                // A batch whose coordinates stay within [0, 1] on an axis is clamped there (the GPU's bilinear filter through
+                // REPEAT mixes in the opposite edge); the animated ones (types 4 and 5) keep wrapping.
+                if (node.shader != 4 && node.shader != 5)
+                {
+                    material.clampU = material.clampU || batch.insideU;
+                    material.clampV = material.clampV || batch.insideV;
+                }
+                std::shared_ptr<const bozo::render::Texture> texture;
+                if (batch.prim & 0x10u)
+                {
+                    const uint64_t tex0 = tex0Of(rdram, payload, batch);
+                    bool solid = false;
+                    texture = placedTexture(tex0, &solid);
+                    if (!texture)
+                        missingTexture(rdram, mesh, batch, tex0);
+                    else if (solid)
+                        distantLevels(material);
+                }
+                material.fog = fogged;
+                material.fogColour = fogColour;
+                material.textured = texture != nullptr;
+                if (texture)
+                    material.tex0 = texture->key;
+                Deferred &d = drawQueue().push(true); // the vertices (colours, fog, triangles, clipping) are the queue's job
+                d.material = material;
+                std::memcpy(d.matrix, matrix, sizeof(d.matrix));
+                d.texture = texture;
+                d.batch = &batch;
+                d.node = &node;
+                d.fogK = fogK;
+                d.fogged = fogged;
+                d.clip = !boxInsideDepthRange(batch.lo, batch.hi, matrix);
+                if (node.shader == 5 || node.shader == 4)
+                    textureAnimation(rdram, batch, d.stShift);
+                if (batch.colourMode == 2)
+                {
+                    for (uint32_t k = 0; k < 4; ++k)
+                        d.colourWeights[k] = readFloat(rdram, ds + kDsWeights + 0x10 * k);
+                    d.colourBias = readFloat(rdram, ds + kDsBias) - 8388608.0f;
+                }
+            }
+        }
+
+        // The converted node of a node in memory, and its resource; null (counted) without one.
+        const Node *findNode(const uint8_t *rdram, uint32_t node, const Mesh *&mesh, uint32_t &payload)
+        {
+            const uint32_t record = read32(rdram, node);
+            payload = record ? payloadOf(rdram, record) : 0;
+            mesh = payload ? meshAt(rdram, payload) : nullptr;
+            const auto it = mesh ? mesh->byOffset.find((record & kMask) - payload) : decltype(mesh->byOffset)::const_iterator{};
+            if (!mesh || it == mesh->byOffset.end())
+            {
+                count(rdram, g_missing);
+                if (traceLevel() >= 2)
+                {
+                    static std::set<uint32_t> told;
+                    if (told.insert(record).second)
+                        std::printf("[rotk:3d] frame %u: node %x, record %x, payload %x: no mesh\n", frame(rdram), node, record, payload);
+                }
+                return nullptr;
+            }
+            return &it->second;
+        }
+
+        void drawStatic(const uint8_t *rdram, uint32_t node)
+        {
+            if (!intoFrame(rdram))
+                return count(rdram, g_offscreen);
+            const Mesh *mesh = nullptr;
+            uint32_t payload = 0;
+            const Node *n = findNode(rdram, node, mesh, payload);
+            if (!n || n->kind != 0)
+                return;
+            const uint32_t rc = renderContext(rdram);
+            float screen[16];
+            for (uint32_t i = 0; i < 16; ++i)
+                screen[i] = readFloat(rdram, rc + 0x2e0 + i * 4);
+            const uint64_t base = (1ull << 40) | node;
+            const float w = screen[15] != 0.0f ? screen[15] : 1.0f;
+            drawQueue().setKey(instanceKeyNear(rdram, base, screen[12] / w, screen[13] / w), base);
+            drawNode(rdram, *mesh, *n, payload, screen);
+            drawQueue().setKey(0);
+            count(rdram, g_drawn);
+        }
+
+        // ---- Characters: shader type 17, WeightedSkin, render 0x17c960 ---------------------------------------------------
+        // Screen = viewport x RC+0x260 x placement x bones x vertex, on the CPU (the draw queue's workers); the light, order-2
+        // coefficients on the skinned world normal, times the vertex colour (0x17c580 builds both for the VU).
+        void transformPoint(const float m[16], const float in[3], float w, float out[3])
+        {
+            for (int r = 0; r < 3; ++r)
+                out[r] = m[r] * in[0] + m[4 + r] * in[1] + m[8 + r] * in[2] + m[12 + r] * w;
+        }
+
+        bool g_characterDraw = false; // inside 0x1fd300, which sets the skin context for the nodes it draws
+        std::vector<std::array<float, 3>> g_shadowWorld; // the shadow section's skinned triangles, in world space
+        float g_shadowScreen[16];
+        struct QueuedShadow
+        {
+            float matrix[16];
+            std::vector<bozo::render::Vertex> up, down;
+            uint32_t strength = 0;
+            uint64_t key = 0; // the character's volume (frames between the game's)
+        };
+        // This frame's volumes (the first g_shadowCount), drawn at the shadow layer (flushShadows). The entries stay between
+        // frames, so their vertex storage is reused instead of copied into the queue each frame.
+        std::vector<QueuedShadow> g_shadowQueue;
+        size_t g_shadowCount = 0;
+        uint32_t g_shadowQueueFrame = 0;
+        void flushShadows(const uint8_t *rdram);
+
+        // The skins' textures wrap as the static batches' do (drawFor): the GS samples them nearest, the GPU bilinear,
+        // which mixes a texture's last texel with its first through REPEAT; an axis whose coordinates stay within [0, 1]
+        // is clamped instead.
+        void skinEdgeClamp(const Batch &batch, bozo::render::Material &material)
+        {
+            if (!batch.uvKnown)
+            {
+                batch.insideU = batch.insideV = true;
+                for (const auto &p : batch.vertices)
+                {
+                    batch.insideU = batch.insideU && p.u >= 0.0f && p.u <= 1.0f;
+                    batch.insideV = batch.insideV && p.v >= 0.0f && p.v <= 1.0f;
+                }
+                batch.uvKnown = true;
+            }
+            material.clampU = batch.insideU;
+            material.clampV = batch.insideV;
+        }
+
+        void drawSkin(const uint8_t *rdram, uint32_t node, bool shadowPass)
+        {
+            if (!intoFrame(rdram))
+                return;
+            const Mesh *mesh = nullptr;
+            uint32_t payload = 0;
+            const Node *n = findNode(rdram, node, mesh, payload);
+            if (!n || n->kind != 3)
+                return;
+            const uint32_t g = read32(rdram, kSkinContext);
+            const uint32_t bones = read32(rdram, g + kSkinBones), placement = read32(rdram, g + kSkinPlacement);
+            const uint32_t fade = rdram[(g + kSkinFade) & kMask], mode = read32(rdram, g + kSkinMode);
+            if (!bones || !placement || fade == 0)
+                return;
+            struct KeyScope
+            {
+                explicit KeyScope(uint64_t key) { drawQueue().setKey(key); }
+                ~KeyScope() { drawQueue().setKey(0); }
+            } keyScope(instanceKey(rdram, ((2ull << 40) | node | (static_cast<uint64_t>(mode % 65521u) << 48)) ^
+                                              (static_cast<uint64_t>(g) * 0x9e3779b97f4a7c15ull)));
+            uint32_t visible[4];
+            for (uint32_t i = 0; i < 4; ++i)
+                visible[i] = read32(rdram, g + kSkinVisible + i * 4);
+            const uint32_t rc = renderContext(rdram);
+            float w[16], clip[16], viewport[16] = {}, screen[16], matrix[16];
+            for (uint32_t i = 0; i < 16; ++i)
+            {
+                w[i] = readFloat(rdram, (g_characterDraw ? placement : rc + 0x20) + i * 4);
+                clip[i] = readFloat(rdram, rc + 0x260 + i * 4);
+            }
+            for (uint32_t r = 0; r < 3; ++r)
+            {
+                viewport[r * 4 + r] = readFloat(rdram, rc + 0x440 + r * 4);
+                viewport[12 + r] = readFloat(rdram, rc + 0x450 + r * 4);
+            }
+            viewport[15] = 1.0f;
+            multiply(viewport, clip, screen);
+            multiply(screen, w, matrix);
+            if (n->maxBone < 0)
+            {
+                int top = 0;
+                for (const Batch &b : n->batches)
+                    for (const auto &four : b.bones)
+                        for (uint8_t bone : four)
+                            top = std::max(top, static_cast<int>(bone));
+                n->maxBone = top;
+            }
+            // Outside a character's draw the context is another's: the node's own bind pose.
+            const bool fresh = g_characterDraw;
+            std::vector<std::array<float, 16>> palette(fresh ? static_cast<size_t>(n->maxBone) + 1u : 0u);
+            for (size_t b = 0; b < palette.size(); ++b)
+                std::memcpy(palette[b].data(), rdram + ((bones + static_cast<uint32_t>(b) * 64u) & kMask), 64);
+
+            if (shadowPass)
+            {
+                static const std::array<float, 16> identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+                for (const Batch &batch : n->batches)
+                {
+                    if (!(batch.prim & 0x8000u) || (batch.section < 128 && !(visible[batch.section / 32] & (1u << (batch.section % 32)))))
+                        continue;
+                    std::memcpy(g_shadowScreen, screen, sizeof(g_shadowScreen));
+                    for (size_t v = 0, whole = batch.vertices.size() / 3 * 3; v < whole; ++v)
+                    {
+                        float p[3] = {};
+                        const float in[3] = {batch.vertices[v].x, batch.vertices[v].y, batch.vertices[v].z};
+                        for (int k = 0; k < 4; ++k)
+                        {
+                            const float weight = batch.weights[v][k];
+                            if (weight == 0.0f)
+                                continue;
+                            float bp[3];
+                            transformPoint((fresh ? palette[batch.bones[v][k]] : identity).data(), in, 1.0f, bp);
+                            for (int c = 0; c < 3; ++c)
+                                p[c] += weight * bp[c];
+                        }
+                        std::array<float, 3> out;
+                        transformPoint(w, p, 1.0f, out.data());
+                        g_shadowWorld.push_back(out);
+                    }
+                }
+                return;
+            }
+
+            // Fading (mode 0x2000): ALPHA 0x64 = (Cs - Cd) FIX + Cd, FIX the fade, Z still written.
+            const bool fixFade = fade < 0x80 && (mode & 0x2000u) && !(mode & 0x81200u);
+            DrawQueue &q = drawQueue();
+            const size_t inputs = q.pushSkinInputs();
+            SkinInputs &in = q.skinInputs(inputs);
+            in.fresh = fresh;
+            in.bones.swap(palette);
+            std::memcpy(in.w, w, sizeof(in.w));
+            for (uint32_t k = 0; k < 10; ++k)
+                for (uint32_t c = 0; c < 3; ++c)
+                    in.lighting[k][c] = readFloat(rdram, g + k * 16 + c * 4);
+            in.fade = fixFade ? 0x80u : fade;
+            for (const Batch &batch : n->batches)
+            {
+                const uint32_t type = batch.prim & 7u;
+                if ((batch.prim & 0x8000u) || type < 3 || type > 5 || batch.vertices.size() < 3)
+                    continue;
+                if (batch.section < 128 && !(visible[batch.section / 32] & (1u << (batch.section % 32))))
+                    continue;
+                bozo::render::Material material;
+                material.depthTest = true;
+                material.depthWrite = fade >= 0x80;
+                material.blend = fade < 0x80 ? bozo::render::Material::Blend::Alpha : bozo::render::Material::Blend::Opaque;
+                const uint64_t tex0 = tex0Of(rdram, payload, batch);
+                const std::shared_ptr<const bozo::render::Texture> texture = placedTexture(tex0);
+                if (!texture)
+                    missingTexture(rdram, *mesh, batch, tex0);
+                material.textured = texture != nullptr;
+                if (texture)
+                    material.tex0 = texture->key;
+                skinEdgeClamp(batch, material);
+                const auto job = [&](const bozo::render::Material &m, std::shared_ptr<const bozo::render::Texture> t) -> Deferred &
+                {
+                    Deferred &d = q.push(true);
+                    d.material = m;
+                    std::memcpy(d.matrix, matrix, sizeof(d.matrix));
+                    d.texture = std::move(t);
+                    d.skin = &batch;
+                    d.skinInputs = inputs;
+                    return d;
+                };
+                // The layers: 0x200 ALPHA 0x68 = Cs FIX + Cd, 0x1000 0x62 = Cd - Cs FIX, FIX the fade (0x17cd0c, 0x17cd50).
+                if (mode & 0x1200u)
+                {
+                    material.gsBlend = true;
+                    material.blendA = (mode & 0x200u) ? 0 : 2;
+                    material.blendB = (mode & 0x200u) ? 2 : 0;
+                    material.blendC = 2;
+                    material.blendD = 1;
+                    material.blendFix = static_cast<uint8_t>(std::min<uint32_t>(fade, 0x80u));
+                    material.depthWrite = false;
+                }
+                else if (fixFade)
+                {
+                    material.gsBlend = true;
+                    material.blendA = 0;
+                    material.blendB = 1;
+                    material.blendC = 2;
+                    material.blendD = 1;
+                    material.blendFix = static_cast<uint8_t>(fade);
+                    material.depthWrite = true;
+                }
+                // The default material: ALPHA 0x44 and TEST 0x5180b, alpha >= 0x80, a failing texel still written in colour
+                // but not in Z (AFAIL FB_ONLY). The renderer has no AFAIL: two passes over the same vertices.
+                if (!(mode & 0x1200u) && texture && (fade >= 0x80 || fixFade))
+                {
+                    if (!fixFade)
+                        material.blend = bozo::render::Material::Blend::Alpha;
+                    material.alphaTest = true;
+                    material.alphaFunc = bozo::render::Material::AlphaFunc::GreaterEqual;
+                    material.alphaRef = 0x80;
+                    const long first = q.index(job(material, texture));
+                    material.alphaFunc = bozo::render::Material::AlphaFunc::Less;
+                    material.depthWrite = false;
+                    Deferred &second = q.push(false);
+                    second.material = material;
+                    std::memcpy(second.matrix, matrix, sizeof(second.matrix));
+                    second.texture = texture;
+                    second.copyFrom = first;
+                    continue;
+                }
+                job(material, texture);
+            }
+            count(rdram, g_skins);
+        }
+
+        // The shadow volume: each triangle of the shadow mesh swept along the light (G+0x298: the light's direction, the
+        // default 0x377990 = (2, -2, 0); y is down) into a closed prism, its faces counted into the stencil (z-pass: up for
+        // one screen winding, down for the other; a pixel whose surface lies inside the swept body keeps a count), then the
+        // frame darkened where the count is not 0. The game does the same with set 5's program 0x178 (the silhouette edges
+        // and caps, +/-) and its full-screen pass (0x21ae10: the frame x (1 - TA0/128) where the count is not 0; checked in a PCSX2 GS dump).
+        // The sweep is the game's: program 0x178 puts the far cap at clip(v) + clip(L), L = VU row 8 = the light in the
+        // character's object space (W's rotation transposed times G+0x298: (1.99999, -2, 0.00623) for (2, -2, 0) in the
+        // first battle), and the near cap and the silhouette's near ends at + 0 (factors VU row 11 .y = 0, .z = 1). W is
+        // rigid, so in world space every vertex moves by the light vector itself, unnormalised: 2.83 units for the
+        // default light, about 1.5 x a character's height. ROTK_NO_SHADOWS=1 turns it off; ROTK_SHADOW_REACH scales the
+        // sweep (1 by default) and ROTK_SHADOW_ALPHA (0..0x80) the strength.
+        void drawShadowVolume(const uint8_t *rdram)
+        {
+            if (g_shadowWorld.size() < 3)
+                return;
+            const uint32_t g = read32(rdram, kSkinContext), lightAt = read32(rdram, g + kSkinLight);
+            const uint32_t light = lightAt ? lightAt : kDefaultLight;
+            float d[3] = {readFloat(rdram, light), readFloat(rdram, light + 4), readFloat(rdram, light + 8)};
+            const float dl = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (!(dl > 0.0f))
+                return;
+            const float scale = readFloat(rdram, g + kSkinScale); // the character's own size (0x184200 scales the sweep by it)
+            const float reach = dl * scale;
+            for (float &c : d)
+                c *= scale;
+            const float *m = g_shadowScreen;
+            const auto vertex = [](const std::array<float, 3> &p)
+            {
+                bozo::render::Vertex v;
+                v.x = p[0];
+                v.y = p[1];
+                v.z = p[2];
+                v.rgba = 0x80808080u;
+                return v;
+            };
+            // Built straight into this frame's next queue entry, whose storage is reused between frames (a character's
+            // volume is a few thousand faces each frame).
+            if (g_shadowQueueFrame != frame(rdram))
+            {
+                g_shadowCount = 0;
+                g_shadowQueueFrame = frame(rdram);
+            }
+            if (g_shadowCount == g_shadowQueue.size())
+                g_shadowQueue.emplace_back();
+            QueuedShadow &q = g_shadowQueue[g_shadowCount++];
+            std::vector<bozo::render::Vertex> &up = q.up, &down = q.down;
+            static std::vector<bozo::render::Vertex> face;
+            up.clear();
+            down.clear();
+            up.reserve(g_shadowWorld.size() * 8);
+            down.reserve(g_shadowWorld.size() * 8);
+            constexpr float kWMin = 1.0e-3f;
+            // A prism corner, projected once: each corner is in up to six of the prism's eight faces (projected per
+            // face, the sweep was a tenth of the main thread in Helm's Deep's crowded battle).
+            struct Corner
+            {
+                std::array<float, 3> p;
+                float sx, sy;
+                bool inside; // in front of the camera and inside the Z range
+            };
+            const auto corner = [&](const std::array<float, 3> &q)
+            {
+                Corner k{q, 0.0f, 0.0f, false};
+                const float w = m[3] * q[0] + m[7] * q[1] + m[11] * q[2] + m[15];
+                const float z = m[2] * q[0] + m[6] * q[1] + m[10] * q[2] + m[14];
+                k.inside = w > kWMin && z >= 0.0f && z <= kDepthClip * w;
+                if (k.inside)
+                {
+                    k.sx = (m[0] * q[0] + m[4] * q[1] + m[8] * q[2] + m[12]) / w;
+                    k.sy = (m[1] * q[0] + m[5] * q[1] + m[9] * q[2] + m[13]) / w;
+                }
+                return k;
+            };
+            // A prism: its six corners (the triangle's, then swept along the light) and its eight faces, each turned
+            // outward (away from the prism's centre) and sorted into the count's lists.
+            struct Face
+            {
+                uint8_t a, b, c; // corners, in the drawn order
+                int8_t list;     // 0: up, 1: down (both unclipped), 2: clipped to the Z range first, -1: none (edge-on)
+            };
+            struct Prism
+            {
+                Corner k[6];
+                Face f[8];
+                bool sideDropped[3] = {false, false, false};
+            };
+            // Outward faces: kFaces as listed are outward when the triangle's normal points along the sweep (n . d > 0)
+            // but for the near cap (face 0); the other way, every face but the near cap turns. Taken face by face from
+            // the prism's centre, a prism of a triangle nearly edge-on to the light (the flat blade of Berethor's sword)
+            // had its centre almost on every face: some faces turned the wrong way, the count no longer closed, and the
+            // blade's shadow came out as a long dark strip for single frames (seen on issue #5's slope).
+            const auto classify = [](const Corner (&k)[6], uint8_t ia, uint8_t ib0, uint8_t ic0, bool flip)
+            {
+                const Corner &ka = k[ia];
+                const uint8_t ib = flip ? ic0 : ib0, ic = flip ? ib0 : ic0;
+                const Corner &kb = k[ib], &kc = k[ic];
+                // The common case: all three in front of the camera and inside the Z range: no clipping, the screen
+                // winding from the projected points directly.
+                if (ka.inside && kb.inside && kc.inside)
+                {
+                    const float area = (kb.sx - ka.sx) * (kc.sy - ka.sy) - (kb.sy - ka.sy) * (kc.sx - ka.sx);
+                    return Face{ia, ib, ic, static_cast<int8_t>(area > 0.0f ? 0 : 1)};
+                }
+                return Face{ia, ib, ic, 2};
+            };
+            const auto emit = [&](const Corner (&k)[6], const Face &f)
+            {
+                if (f.list < 0)
+                    return;
+                const std::array<float, 3> &a = k[f.a].p, &b = k[f.b].p, &c = k[f.c].p;
+                if (f.list < 2)
+                {
+                    auto &into = f.list == 0 ? up : down;
+                    into.push_back(vertex(a));
+                    into.push_back(vertex(b));
+                    into.push_back(vertex(c));
+                    return;
+                }
+                face = {vertex(a), vertex(b), vertex(c)};
+                clipToDepthRange(face, m);
+                for (size_t i = 0; i + 2 < face.size(); i += 3)
+                {
+                    float sx[3], sy[3];
+                    for (int j = 0; j < 3; ++j)
+                    {
+                        const auto &v = face[i + j];
+                        const float w = m[3] * v.x + m[7] * v.y + m[11] * v.z + m[15];
+                        sx[j] = (m[0] * v.x + m[4] * v.y + m[8] * v.z + m[12]) / w;
+                        sy[j] = (m[1] * v.x + m[5] * v.y + m[9] * v.z + m[13]) / w;
+                    }
+                    const float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sy[1] - sy[0]) * (sx[2] - sx[0]);
+                    auto &into = area > 0.0f ? up : down;
+                    into.insert(into.end(), face.begin() + static_cast<std::ptrdiff_t>(i),
+                                face.begin() + static_cast<std::ptrdiff_t>(i) + 3);
+                }
+            };
+            // The faces, in the order they were always drawn: the two caps, then each edge's side (two faces).
+            static constexpr uint8_t kFaces[8][3] = {{0, 1, 2}, {3, 4, 5}, {0, 1, 4}, {0, 4, 3},
+                                                     {1, 2, 5}, {1, 5, 4}, {2, 0, 3}, {2, 3, 5}};
+            static std::vector<Prism> prisms;
+            prisms.clear();
+            for (size_t i = 0; i + 2 < g_shadowWorld.size(); i += 3)
+            {
+                const auto &a = g_shadowWorld[i], &b = g_shadowWorld[i + 1], &c = g_shadowWorld[i + 2];
+                std::array<float, 3> a2, b2, c2;
+                for (int k = 0; k < 3; ++k)
+                {
+                    a2[k] = a[k] + d[k];
+                    b2[k] = b[k] + d[k];
+                    c2[k] = c[k] + d[k];
+                }
+                // A triangle edge-on to the light sweeps no volume.
+                const float u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, t[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+                const float n[3] = {u[1] * t[2] - u[2] * t[1], u[2] * t[0] - u[0] * t[2], u[0] * t[1] - u[1] * t[0]};
+                const float nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                const float facing = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
+                if (!(nl > 0.0f) || std::fabs(facing) < 1e-4f * nl * reach)
+                    continue;
+                Prism &p = prisms.emplace_back();
+                p.k[0] = corner(a);
+                p.k[1] = corner(b);
+                p.k[2] = corner(c);
+                p.k[3] = corner(a2);
+                p.k[4] = corner(b2);
+                p.k[5] = corner(c2);
+                for (int f = 0; f < 8; ++f)
+                    p.f[f] = classify(p.k, kFaces[f][0], kFaces[f][1], kFaces[f][2], (f == 0) != (facing < 0.0f));
+            }
+            // Two neighbours' sides along a shared edge are the same flat quad (the edge swept along the light). When
+            // both are unclipped and land in opposite lists, one adds 1 and the other takes 1 from the same pixels:
+            // the counts wrap, so the pair changes nothing and is left out (most of a character's sides: what stays is
+            // its outline as the light sees it).
+            {
+                struct Slot
+                {
+                    uint32_t key[6];
+                    uint32_t gen = 0;
+                    uint32_t side = 0; // prism * 3 + edge, waiting for its neighbour (UINT32_MAX: none)
+                };
+                static std::vector<Slot> table;
+                static uint32_t gen = 0;
+                size_t size = 64;
+                while (size < prisms.size() * 6)
+                    size *= 2;
+                if (table.size() < size)
+                {
+                    table.assign(size, Slot{});
+                    gen = 0;
+                }
+                size = table.size();
+                ++gen;
+                for (uint32_t pi = 0; pi < prisms.size(); ++pi)
+                {
+                    Prism &p = prisms[pi];
+                    for (uint32_t e = 0; e < 3; ++e)
+                    {
+                        const Face &f0 = p.f[2 + 2 * e], &f1 = p.f[3 + 2 * e];
+                        if (f0.list < 0 || f0.list > 1 || f1.list != f0.list)
+                            continue; // clipped or edge-on: drawn
+                        // The edge's two ends by their bits, the lower first, so both neighbours find the same key.
+                        uint32_t s[3], r[3];
+                        std::memcpy(s, p.k[e].p.data(), sizeof(s));
+                        std::memcpy(r, p.k[(e + 1) % 3].p.data(), sizeof(r));
+                        uint32_t key[6];
+                        const bool swap = std::lexicographical_compare(r, r + 3, s, s + 3);
+                        std::memcpy(key, swap ? r : s, sizeof(s));
+                        std::memcpy(key + 3, swap ? s : r, sizeof(s));
+                        uint64_t h = 0x9e3779b97f4a7c15ull;
+                        for (uint32_t w : key)
+                            h = (h ^ w) * 0xff51afd7ed558ccdull;
+                        size_t at = static_cast<size_t>(h ^ (h >> 29)) & (size - 1);
+                        while (table[at].gen == gen && std::memcmp(table[at].key, key, sizeof(key)) != 0)
+                            at = (at + 1) & (size - 1);
+                        Slot &slot = table[at];
+                        const uint32_t side = pi * 3 + e;
+                        if (slot.gen != gen)
+                        {
+                            std::memcpy(slot.key, key, sizeof(key));
+                            slot.gen = gen;
+                            slot.side = side;
+                            continue;
+                        }
+                        if (slot.side != UINT32_MAX)
+                        {
+                            Prism &o = prisms[slot.side / 3];
+                            if (o.f[2 + 2 * (slot.side % 3)].list != f0.list)
+                            {
+                                o.sideDropped[slot.side % 3] = true;
+                                p.sideDropped[e] = true;
+                                slot.side = UINT32_MAX;
+                                continue;
+                            }
+                        }
+                        slot.side = side;
+                    }
+                }
+            }
+            for (const Prism &p : prisms)
+                for (int f = 0; f < 8; ++f)
+                    if (f < 2 || !p.sideDropped[(f - 2) / 2])
+                        emit(p.k, p.f[f]);
+            // Queued, drawn at the game's shadow layer (flushShadows at 0x21ae10): after the whole scene, as the
+            // console's layer 4 is, so the ground's depth is there to count against. Drawn here, in the scene's
+            // traversal, the ground came later: closed volumes counted nothing (only the near plane's cuts, the
+            // straight-edged wedges by the camera).
+            const uint32_t strength = (lightAt ? read32(rdram, g + kSkinStrength) : read32(rdram, kDefaultStrength)) & 0xffu;
+            std::memcpy(q.matrix, m, sizeof(q.matrix));
+            q.strength = strength;
+            q.key = instanceKey(rdram, (3ull << 40) ^ (static_cast<uint64_t>(g) * 0x9e3779b97f4a7c15ull));
+        }
+
+        // Whether a volume still counts right under the cameras between the last game frame's and this one's (the window's
+        // frame rate above the game's). Its faces are cut to the depth range and sorted by winding for this frame's
+        // camera: under one in between, a cut corner's Z can pass the range (it wraps, near to far) and a face can turn,
+        // and the count no longer closes: dark strips by the boots for single pictures (issue #58).
+        bool shadowHoldsBetween(const QueuedShadow &q, const std::array<float, 16> &last)
+        {
+            // w and z change linearly from one camera to the other and hold under this frame's, so the last frame's tells
+            // for all between; the winding is looked at there and halfway.
+            for (const float t : {0.0f, 0.5f})
+            {
+                float m[16];
+                for (int i = 0; i < 16; ++i)
+                    m[i] = last[i] + (q.matrix[i] - last[i]) * t;
+                for (const auto *list : {&q.up, &q.down})
+                    for (size_t i = 0; i + 2 < list->size(); i += 3)
+                    {
+                        float x[3], y[3];
+                        for (size_t k = 0; k < 3; ++k)
+                        {
+                            const auto &v = (*list)[i + k];
+                            const float w = m[3] * v.x + m[7] * v.y + m[11] * v.z + m[15];
+                            const float z = m[2] * v.x + m[6] * v.y + m[10] * v.z + m[14];
+                            if (!(w > 0.0f && z >= 0.0f && z < 16777216.0f * w))
+                                return false;
+                            x[k] = (m[0] * v.x + m[4] * v.y + m[8] * v.z + m[12]) / w;
+                            y[k] = (m[1] * v.x + m[5] * v.y + m[9] * v.z + m[13]) / w;
+                        }
+                        // Up faces have a positive area. A turned one smaller than 8 pixels does not show.
+                        const float area = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
+                        if ((list == &q.up ? area : -area) < -16.0f)
+                            return false;
+                    }
+            }
+            return true;
+        }
+
+        // The shadow layer (0x21ae10, the console's darkening): this frame's queued volumes counted into the stencil where
+        // the depth test fails (z-fail, as the console's GREATER test against its inverted Z counts the faces behind the
+        // scene), then the frame darkened once where a count is left.
+        void flushShadows(const uint8_t *rdram)
+        {
+            if (g_shadowCount == 0 || g_shadowQueueFrame != frame(rdram))
+            {
+                g_shadowCount = 0;
+                return;
+            }
+            const std::span<QueuedShadow> queued(g_shadowQueue.data(), g_shadowCount);
+            static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            // The whole GS window (TTA draws to 1792..2304 x 1824..2272).
+            const auto wholeScreen = [&](const bozo::render::Material &material, uint32_t rgba)
+            {
+                bozo::render::Vertex q[6];
+                const float corners[6][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 0}, {1, 1}, {0, 1}};
+                for (int k = 0; k < 6; ++k)
+                {
+                    q[k].x = 1792.0f + corners[k][0] * 512.0f;
+                    q[k].y = 1824.0f + corners[k][1] * 448.0f;
+                    q[k].z = 0.0f;
+                    q[k].rgba = rgba;
+                }
+                queueDraw(material, identity, q, 6u);
+                drawQueue().lastEntry().fullWidth = true; // else the sides' shadows end at the 4:3 edges (issue #58)
+            };
+            bozo::render::Material volume;
+            volume.textured = false;
+            volume.blend = bozo::render::Material::Blend::Opaque;
+            volume.depthTest = false;
+            volume.depthWrite = false;
+            volume.colourMask = 0u;
+            volume.stencilClear = true;
+            wholeScreen(volume, 0u);
+            volume.stencilClear = false;
+            volume.depthTest = true;
+            // Counted where the depth test fails (z-fail): the prisms are closed, so a volume the camera is in, or one
+            // the near plane cuts (a character right by the camera in a battle), counts right; counted where it passed
+            // (z-pass) such a volume darkened a large straight-edged wedge of the ground.
+            volume.stencilDepthFail = true;
+            // Moved between the game's frames only where the count holds; else shown as the newest frame has it.
+            static std::unordered_map<uint64_t, std::array<float, 16>> last, now;
+            static uint32_t lastFrame = 0;
+            const bool interpolating = bozo::render::Renderer::instance().interpolating();
+            last.swap(now);
+            now.clear();
+            if (!interpolating || lastFrame + 1u != frame(rdram))
+                last.clear();
+            lastFrame = frame(rdram);
+            for (const QueuedShadow &q : queued)
+            {
+                uint64_t key = q.key;
+                if (interpolating)
+                {
+                    std::memcpy(now[q.key].data(), q.matrix, sizeof(q.matrix));
+                    if (const auto it = last.find(q.key); it != last.end() && !shadowHoldsBetween(q, it->second))
+                        key = 0;
+                }
+                drawQueue().setKey(key);
+                volume.stencilOp = bozo::render::Material::StencilOp::IncrementWrap;
+                if (!q.up.empty())
+                    queueDraw(volume, q.matrix, q.up.data(), static_cast<uint32_t>(q.up.size()));
+                volume.stencilOp = bozo::render::Material::StencilOp::DecrementWrap;
+                if (!q.down.empty())
+                    queueDraw(volume, q.matrix, q.down.data(), static_cast<uint32_t>(q.down.size()));
+            }
+            drawQueue().setKey(0);
+            bozo::render::Material darken;
+            darken.textured = false;
+            darken.blend = bozo::render::Material::Blend::Alpha;
+            darken.depthTest = false;
+            darken.depthWrite = false;
+            darken.stencilNotZero = true;
+            darken.colourMask = 7u;
+            // The game's strength (0x21ae10's TEXA.TA0 = *(0x3779a0), set by 0x225218 from G+0x2b4 when the character has
+            // its own light at G+0x298): the frame times 1 - TA0 / 128 where a volume counted (0x13..0x20 seen: -15..25%).
+            uint32_t strength = 0;
+            for (const QueuedShadow &q : queued)
+                strength = std::max(strength, q.strength);
+            wholeScreen(darken, std::min<uint32_t>(strength, 0x80u) << 24);
+            g_shadowCount = 0;
+        }
+
+        // ---- The overrides -----------------------------------------------------------------------------------------------
+        // A static node's render, instance = node + 0x24. The game's own first: it sets the draw state (types 4 and 5: the
+        // blending, the animation's time and weights) and builds a packet nobody sends.
+        template <void (*Original)(uint8_t *, R5900Context *, Runtime *)>
+        void staticRender(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t ra = ctx->r[31].uw[0], node = ctx->r[4].uw[0] - 0x24u;
+            Original(rdram, ctx, rt);
+            ctx->pc = ra;
+            drawStatic(rdram, node);
+        }
+
+        // 0x17c960: the skin's render.
+        void skinRender(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t ra = ctx->r[31].uw[0], node = ctx->r[4].uw[0] - 0x24u;
+            drawSkin(rdram, node, false);
+            func_0x17c960(rdram, ctx, rt);
+            ctx->pc = ra;
+        }
+
+        // 0x184520: the shadow volume's render (type 18) on a skin's node. Queued: the scene's depth is counted against at
+        // the end of the 3D (flushShadows).
+        void shadowRender(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t ra = ctx->r[31].uw[0], node = ctx->r[4].uw[0] - 0x24u;
+            g_shadowWorld.clear();
+            drawSkin(rdram, node, true);
+            drawShadowVolume(rdram);
+            func_0x184520(rdram, ctx, rt);
+            ctx->pc = ra;
+        }
+
+        // 0x202660: the shadow layer's darkening pass, after the scene.
+        void shadowLayer(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t ra = ctx->r[31].uw[0];
+            func_0x202660(rdram, ctx, rt);
+            ctx->pc = ra;
+            flushShadows(rdram);
+        }
+
+        // 0x1fd300 and 0x1be130: a character's draw and its shadow's, which set the skin context (0x17c290, 0x1841a0).
+        template <void (*Original)(uint8_t *, R5900Context *, Runtime *)>
+        void characterDraw(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t ra = ctx->r[31].uw[0];
+            const bool outer = g_characterDraw;
+            g_characterDraw = true;
+            Original(rdram, ctx, rt);
+            g_characterDraw = outer;
+            ctx->pc = ra;
+        }
+
+        // 0x13ecd0(payload): makes a loaded mesh resource's nodes.
+        void createMesh(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t ra = ctx->r[31].uw[0];
+            func_0x13ecd0(rdram, ctx, rt);
+            ctx->pc = ra;
+            forgetMeshes();
+        }
+    }
+
+    void flushDraws() { drawQueue().flush(); }
+
+    void threeDState(bozo::state::Archive &archive)
+    {
+        if (archive.loading())
+        {
+            forgetMeshes();
+            g_shadowCount = 0;
+        }
+    }
+
+    void installThreeD(bozo::port::Registry &registry)
+    {
+        registry.registerFunction(0x149eb0, staticRender<func_0x149eb0>); // type 0
+        registry.registerFunction(0x149620, staticRender<func_0x149620>); // 1
+        registry.registerFunction(0x14a790, staticRender<func_0x14a790>); // 2
+        registry.registerFunction(0x149900, staticRender<func_0x149900>); // 3
+        registry.registerFunction(0x149ca0, staticRender<func_0x149ca0>); // 4
+        registry.registerFunction(0x14aab0, staticRender<func_0x14aab0>); // 5
+        registry.registerFunction(0x149410, staticRender<func_0x149410>); // 8
+        registry.registerFunction(0x17c960, skinRender);
+        registry.registerFunction(0x184520, shadowRender);
+        registry.registerFunction(0x202660, shadowLayer);
+        registry.registerFunction(0x1fd300, characterDraw<func_0x1fd300>);
+        registry.registerFunction(0x1be130, characterDraw<func_0x1be130>);
+        registry.registerFunction(0x13ecd0, createMesh);
+    }
+}

@@ -2,11 +2,13 @@
 #include <string>
 
 #include "bozo/port.h"
+#include "bozo/render/renderer.h"
 #include "bozo/state.h"
 
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 
 namespace rotk
 {
@@ -26,6 +28,8 @@ namespace rotk
         std::memcpy(&v, rdram + (address & kMask), 4);
         return v;
     }
+    // A tracing or debugging switch from the environment, null without one.
+    inline const char *env(const char *name) { return std::getenv(name); }
     inline void ret(R5900Context *ctx) { ctx->pc = ctx->r[31].uw[0]; }
 
     // Return of the King's overrides on BozoEngine (rotk_port.cpp).
@@ -34,6 +38,16 @@ namespace rotk
     void installRender(bozo::port::Registry &registry); // rotk_render.cpp
     void installTwoD(bozo::port::Registry &registry);   // rotk_2d.cpp
     void twoDState(bozo::state::Archive &archive);      // what the 2D was told once: placed textures, glyph sheets
+    // The converted picture of the texture the game placed at a TEX0's address; null when nothing is there. solid: no texel
+    // of it is cut out (alpha below 0x80).
+    std::shared_ptr<const bozo::render::Texture> placedTexture(uint64_t tex0, bool *solid = nullptr);
+    void installThreeD(bozo::port::Registry &registry); // rotk_3d.cpp
+    void threeDState(bozo::state::Archive &archive);
+    void flushDraws();                                  // the frame's queued 3D draws, to the renderer in the game's order
+    // Widescreen: the 3D squeezed by 3/4 around the middle of the game's 4:3 picture. Not offered yet.
+    constexpr float kWideSqueeze = 0.75f;
+    inline bool widescreen() { return false; }
+    inline float wideX(float x) { return widescreen() ? 2048.0f + (x - 2048.0f) * kWideSqueeze : x; }
     void setSkippableMovies(bool on);                   // START ends any movie, the opening ones too
     void addGameOption(const std::string &name);         // a switch of the game's own command line ("bypassintro")
 }

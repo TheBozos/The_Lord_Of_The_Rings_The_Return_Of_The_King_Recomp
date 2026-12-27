@@ -158,6 +158,7 @@ namespace rotk
             const bool shown = rdram[kDisplayOff] == 0;
             if (shown)
             {
+                flushDraws(); // the frame's 3D (rotk_3d.cpp) before it is published
                 auto &r = bozo::render::Renderer::instance();
                 if (!g_frameOpen)
                     beginFrame();

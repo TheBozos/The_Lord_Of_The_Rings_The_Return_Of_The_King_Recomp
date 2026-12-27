@@ -171,7 +171,7 @@ int main(int argc, char **argv)
     d.setFunctions(rotk_function_table, rotk_function_count, rotk_resume_table, rotk_resume_count);
     bozo::port::Registry registry;
     rotk::install(d.runtime(), registry);
-    host.stateSections()->add({"rotk", [](bozo::state::Archive &a) { rotk::audioState(a); rotk::twoDState(a); },
+    host.stateSections()->add({"rotk", [](bozo::state::Archive &a) { rotk::audioState(a); rotk::twoDState(a); rotk::threeDState(a); },
                                [] { return rotk::audioUnsaveable(); }});
     std::string error;
     if (!host.setUp(d, rotk_external_table, rotk_external_count, &registry, error))
