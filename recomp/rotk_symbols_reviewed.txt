@@ -1,0 +1,67 @@
+# Names found by reading SLUS_207.70's code, for bozo_symbolmap.py --reviewed (scripts/symbols.sh).
+# rand and the libc stay the game's own: TTA found that a native rand changes the game's random sequence.
+sceGsResetGraph 0x110140 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact
+sceGsSyncVCallback 0x1113e8 # removes the old vblank-start (INTC 2) handler kept at +0xc of libgraph's state and adds the new one, returns the previous function; the game gives it 0x144f70
+sceMpegInit 0x116ec0 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact
+sceMpegCreate 0x116f70 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, by its strings
+sceMpegDelete 0x117180 # 8 bytes, return 1, between sceMpegCreate and sceMpegAddBs as in TTA
+sceMpegAddBs 0x117188 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact
+sceMpegGetPicture 0x1171c8 # RGB32 output (sys+0xb0 = 1), the 0x20000000 image address at sys+0xd8, macroblock count at sys+0xe4, then the decode loop 0x1175c8; its RAW8 twins follow with 0 at +0xb0
+sceMpegIsEnd 0x1172f0 # lw v1,0x40(a0); lw v0,0(v1), right before sceMpegReset; as TTA's 0x27eda0
+sceMpegReset 0x117310 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, shape 0.98
+sceMpegAddCallback 0x1173c0 # stores {function, data} at sys + 0xc + type * 8 and returns the previous function
+SetAlarm 0x118da0 # system call 252
+ReleaseAlarm 0x118db0 # system call 253
+iSetAlarm 0x118e00 # system call -254
+iReleaseAlarm 0x118e10 # system call -255
+SyncDCache 0x119918 # aligns the range to 64 bytes and calls _sceSDC with interrupts off
+InvalidDCache 0x119a58 # aligns the range to 64 bytes and calls _sceIDC with interrupts off
+DisableIntc 0x119b00 # masks interrupts around the system call wrapper _DisableIntc
+EnableIntc 0x119b68 # masks interrupts around the system call wrapper _EnableIntc
+DisableDmac 0x119bd0 # masks interrupts around the system call wrapper _DisableDmac
+EnableDmac 0x119c38 # masks interrupts around the system call wrapper _EnableDmac
+sceSifGetSreg 0x11b150 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, shape 1.00, between _change_addr and sceSifSetSreg
+sceSifInitRpc 0x11b868 # 416 bytes right after sceSifWriteBackDCache and before sceSifExitRpc, as TTA's 0x32a9c0; the boot calls it with 0 before sceSifInitIopHeap
+sceFsInit 0x11cef0 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact; fileio (0x80000001) number 0xff
+sceOpen 0x11d1c0 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact; fileio number 0
+sceClose 0x11d448 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact; fileio number 1
+sceLseek 0x11d5c8 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, shape 1.00; fileio number 4
+sceRead 0x11d800 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact; fileio number 2
+sceWrite 0x11da60 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact; fileio number 3
+sceIoctl 0x11dd20 # fileio (0x80000001) number 5, the pair of sceIoctl in SCUS_971.11
+sceSifLoadModuleBuffer 0x120690 # loadfile (0x80000006) number 6, the pair of sceSifLoadModuleBuffer in the references
+sceSifLoadModule 0x120ec8 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact; the module loader 0x155730 calls it
+sceSifSyncIop 0x121390 # returns 0 while bit 0x40000 of SIF register 4 is clear, else finishes and returns 1; the boot loops on it after sceSifRebootIop
+sceSifRebootIop 0x1213c8 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact; called with cdrom0:\MODULES\IOPRP271.IMG
+InitSys 0x121fe8 # _start calls it after SetupThread/SetupHeap; it runs the SDK's inits in order, InitThread (0x119df8) among them
+sceCdMmode 0x123c28 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact; called with 2 (DVD) after sceCdInit
+sceMcInit 0x123df0 # sceSifCallRpc on mcserv (0x80000400) with number 0xfe, the pair of sceMcInit in the reference executables (TTA's tools/tta_rpc_names.py)
+sceMcChangeThreadPriority 0x124040 # sceSifCallRpc on mcserv (0x80000400) with number 0x14, the pair of sceMcChangeThreadPriority in the reference executables (TTA's tools/tta_rpc_names.py)
+sceMcGetSlotMax 0x1240f8 # sceSifCallRpc on mcserv (0x80000400) with number 0x15, the pair of sceMcGetSlotMax in the reference executables (TTA's tools/tta_rpc_names.py)
+sceMcOpen 0x1241c0 # sceSifCallRpc on mcserv (0x80000400) with number 0x2, the pair of sceMcOpen in the reference executables (TTA's tools/tta_rpc_names.py)
+sceMcMkdir 0x1242e8 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact; calls sceMcOpen with mode 0x40
+sceMcClose 0x124320 # sceSifCallRpc on mcserv (0x80000400) with number 0x3, the pair of sceMcClose in the reference executables (TTA's tools/tta_rpc_names.py)
+sceMcSeek 0x1243d8 # sceSifCallRpc on mcserv (0x80000400) with number 0x4, the pair of sceMcSeek in the reference executables (TTA's tools/tta_rpc_names.py)
+sceMcRead 0x124540 # sceSifCallRpc on mcserv (0x80000400) with number 0x5, the pair of sceMcRead in the reference executables (TTA's tools/tta_rpc_names.py)
+sceMcWrite 0x124658 # sceSifCallRpc on mcserv (0x80000400) with number 0x6, the pair of sceMcWrite in the reference executables (TTA's tools/tta_rpc_names.py)
+sceMcSync 0x124810 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, shape 0.88, between sceMcWrite and sceMcGetInfo as there
+sceMcGetInfo 0x124948 # sceSifCallRpc on mcserv (0x80000400) with number 0x1, the pair of sceMcGetInfo in the reference executables (TTA's tools/tta_rpc_names.py)
+sceMcGetDir 0x124b38 # sceSifCallRpc on mcserv (0x80000400) with number 0xd, the pair of sceMcGetDir in the reference executables (TTA's tools/tta_rpc_names.py)
+sceMcChdir 0x124d08 # sceSifCallRpc on mcserv (0x80000400) with number 0xc, the pair of sceMcChdir in the reference executables (TTA's tools/tta_rpc_names.py)
+sceMcFormat 0x124e48 # sceSifCallRpc on mcserv (0x80000400) with number 0x10, the pair of sceMcFormat in the reference executables (TTA's tools/tta_rpc_names.py)
+sceMcDelete 0x124f18 # sceSifCallRpc on mcserv (0x80000400) with number 0xf, the pair of sceMcDelete in the reference executables (TTA's tools/tta_rpc_names.py)
+sceMcFlush 0x125030 # sceSifCallRpc on mcserv (0x80000400) with number 0xa, the pair of sceMcFlush in the reference executables (TTA's tools/tta_rpc_names.py)
+sceMcUnformat 0x125408 # sceSifCallRpc on mcserv (0x80000400) with number 0x11, the pair of sceMcUnformat in the reference executables (TTA's tools/tta_rpc_names.py)
+sceMcGetEntSpace 0x1254d8 # sceSifCallRpc on mcserv (0x80000400) with number 0x12, the pair of sceMcGetEntSpace in the reference executables (TTA's tools/tta_rpc_names.py)
+sceDbcInit 0x23e038 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, by its strings; binds 0x80001300
+sceDbcEnd 0x23e278 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact
+scePad2Init 0x23eef0 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact
+scePad2End 0x23ef30 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact
+scePad2CreateSocket 0x23ef98 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact
+scePad2DeleteSocket 0x23f0a0 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact
+scePad2Read 0x23f0f8 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact
+scePad2GetButtonProfile 0x23f1d0 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact
+scePad2GetState 0x23f2a0 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact
+scePad2GetButtonInfo 0x23f3e0 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact
+sceVibGetProfile 0x23f7a8 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact
+sceVibSetActParam 0x23f828 # paired with this function in SLUS_210.27 (TTA) by tools/rotk_match_tta.py, exact
