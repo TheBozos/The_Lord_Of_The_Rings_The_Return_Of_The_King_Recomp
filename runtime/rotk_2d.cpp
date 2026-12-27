@@ -299,6 +299,37 @@ namespace rotk
         };
         std::vector<HeldDraw> g_held;
 
+        // 0x251e70(render context, world point, out): where the players' markers ("1P", "2P", placed by 0x251c00, its one
+        // caller) go on the screen, 0 to 1. They are drawn as the HUD is, but they follow the characters.
+        struct Marker
+        {
+            float x, y;
+            uint32_t frame;
+        };
+        Marker g_markers[4]{};
+        void projectMarker(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t ra = ctx->r[31].uw[0], out = ctx->r[6].uw[0];
+            callOriginal(func_0x251e70, rdram, ctx, rt);
+            ctx->pc = ra;
+            static uint32_t next = 0;
+            g_markers[next++ % 4u] = {1792.0f + 512.0f * readFloat(rdram, out), 1824.0f + 448.0f * readFloat(rdram, out + 4), frame(rdram)};
+        }
+        bool isMarker(const uint8_t *rdram, const std::vector<Vertex> &triangles)
+        {
+            if (!inPlay() || triangles.empty())
+                return false;
+            float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
+            for (const Vertex &v : triangles)
+            {
+                lo[0] = std::min(lo[0], v.x), hi[0] = std::max(hi[0], v.x);
+                lo[1] = std::min(lo[1], v.y), hi[1] = std::max(hi[1], v.y);
+            }
+            const float x = 0.5f * (lo[0] + hi[0]), y = 0.5f * (lo[1] + hi[1]);
+            return hi[0] - lo[0] < 64.0f && std::any_of(std::begin(g_markers), std::end(g_markers), [&](const Marker &m)
+                                                        { return m.frame && frame(rdram) - m.frame <= 2u && std::fabs(m.x - x) < 26.0f && std::fabs(m.y - y) < 34.0f; });
+        }
+
         // Cut to the game's scissor (SCISSOR_1: x0 bits 0-10, x1 16-26, y0 32-42, y1 48-58, in the frame's pixels) and
         // drawn in the overlay.
         void drawClipped(const uint8_t *rdram, uint32_t ds, const Material &material, std::vector<Vertex> triangles,
@@ -309,6 +340,7 @@ namespace rotk
                         y0 = 1824.0f + static_cast<float>((s >> 32) & 0x7ffu), y1 = 1825.0f + static_cast<float>((s >> 48) & 0x7ffu);
             // In a wider picture what the game parks just off its screen must not show in the sides: cut to it too. What the
             // camera projects shows there as the 3D does.
+            world = world || (widescreen() && isMarker(rdram, triangles));
             const bool wide = widescreen(), whole = x0 <= 1792.0f && x1 >= 2304.0f;
             if (wide && world && whole)
                 triangles = clipTriangles(triangles, 0.0f, y0, 4096.0f, y1);
@@ -898,6 +930,7 @@ namespace rotk
         registry.registerFunction(0x1721a0, sendGroup);
         registry.registerFunction(0x1d0790, loadGroup);
         registry.registerFunction(0x13f7e0, primitive);
+        registry.registerFunction(0x251e70, projectMarker);
         registry.registerFunction(0x1343e0, makeFont);
         registry.registerFunction(0x134e90, beginText);
         registry.registerFunction(0x135b50, endText);
