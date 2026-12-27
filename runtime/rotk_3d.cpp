@@ -2106,7 +2106,7 @@ namespace rotk
         {
             const uint32_t ra = ctx->r[31].uw[0], s = read32(rdram, ctx->r[4].uw[0] + 4);
             const uint32_t half = 1u - (rdram[(s + 0xaa) & kMask] & 1u); // the half that was filled last
-            func_0x1491e0(rdram, ctx, rt);
+            callOriginal(func_0x1491e0, rdram, ctx, rt);
             ctx->pc = ra;
             if (!(read16(rdram, s + 0xde) & 0x2000u)) // its texture is not there yet
                 drawGlow(rdram, s, half);
@@ -2147,7 +2147,7 @@ namespace rotk
                     part(rdram[(strips + p * 6) & kMask], read16(rdram, strips + p * 6 + 2), read16(rdram, strips + p * 6 + 4));
             else
                 part(0, 0, parts);
-            func_0x14a330(rdram, ctx, rt);
+            callOriginal(func_0x14a330, rdram, ctx, rt);
             ctx->pc = ra;
             auto &kept = g_models[read32(rdram, model + 8)];
             if (reset)
@@ -2158,7 +2158,7 @@ namespace rotk
         void drawModel(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t ra = ctx->r[31].uw[0], model = ctx->r[4].uw[0];
-            func_0x14a1d0(rdram, ctx, rt);
+            callOriginal(func_0x14a1d0, rdram, ctx, rt);
             ctx->pc = ra;
             const auto it = g_models.find(read32(rdram, model + 8));
             if (it == g_models.end() || it->second.empty() || !intoFrame(rdram))
@@ -2192,7 +2192,7 @@ namespace rotk
         void staticRender(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t ra = ctx->r[31].uw[0], node = ctx->r[4].uw[0] - 0x24u;
-            Original(rdram, ctx, rt);
+            callOriginal(Original, rdram, ctx, rt);
             ctx->pc = ra;
             drawStatic(rdram, node);
         }
@@ -2202,7 +2202,7 @@ namespace rotk
         {
             const uint32_t ra = ctx->r[31].uw[0], node = ctx->r[4].uw[0] - 0x24u;
             drawSkin(rdram, node, false);
-            func_0x17c960(rdram, ctx, rt);
+            callOriginal(func_0x17c960, rdram, ctx, rt);
             ctx->pc = ra;
         }
 
@@ -2214,7 +2214,7 @@ namespace rotk
             g_shadowWorld.clear();
             drawSkin(rdram, node, true);
             drawShadowVolume(rdram);
-            func_0x184520(rdram, ctx, rt);
+            callOriginal(func_0x184520, rdram, ctx, rt);
             ctx->pc = ra;
         }
 
@@ -2222,7 +2222,7 @@ namespace rotk
         void shadowLayer(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t ra = ctx->r[31].uw[0];
-            func_0x202660(rdram, ctx, rt);
+            callOriginal(func_0x202660, rdram, ctx, rt);
             ctx->pc = ra;
             flushShadows(rdram);
         }
@@ -2234,7 +2234,7 @@ namespace rotk
             const uint32_t ra = ctx->r[31].uw[0];
             const bool outer = g_characterDraw;
             g_characterDraw = true;
-            Original(rdram, ctx, rt);
+            callOriginal(Original, rdram, ctx, rt);
             g_characterDraw = outer;
             ctx->pc = ra;
         }
@@ -2243,7 +2243,7 @@ namespace rotk
         void createMesh(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t ra = ctx->r[31].uw[0];
-            func_0x13ecd0(rdram, ctx, rt);
+            callOriginal(func_0x13ecd0, rdram, ctx, rt);
             ctx->pc = ra;
             forgetMeshes();
         }

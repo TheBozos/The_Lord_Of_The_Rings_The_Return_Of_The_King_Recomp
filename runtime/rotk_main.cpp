@@ -101,6 +101,8 @@ int main(int argc, char **argv)
             rotk::addGameOption(argv[++i]);
         else if (a == "--level" && more)
             level = std::stoi(argv[++i]);
+        else if (a == "--win-at" && more)
+            rotk::setWinFrame(std::stoul(argv[++i]));
         else if (a == "--player" && more)
             player = std::stoi(argv[++i]);
         else if (a == "--hidden")
@@ -120,7 +122,7 @@ int main(int argc, char **argv)
             std::fprintf(stderr, "Usage: rotk [--frames N] [--headless] [--hidden] [--elf FILE] [--iso FILE] [--symbols FILE]\n"
                                  "            [--card-dir DIR] [--pad-script FILE] [--pad-script2 FILE] [--dump-ram FILE]\n"
                                  "            [--capture-dir DIR] [--capture-frame N] [--fullscreen] [--skip-movies] [--game-option NAME]\n"
-                                 "            [--level N] [--player N]\n"
+                                 "            [--level N] [--player N] [--win-at FRAME]\n"
                                  "            [--profile-io] [--load-state FILE] [--save-state FILE --save-state-at FRAME]\n");
             return a == "--help" ? 0 : 2;
         }

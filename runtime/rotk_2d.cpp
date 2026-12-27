@@ -205,14 +205,14 @@ namespace rotk
         void sendGroup(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t ra = ctx->r[31].uw[0], group = ctx->r[4].uw[0];
-            func_0x1d0930(rdram, ctx, rt);
+            callOriginal(func_0x1d0930, rdram, ctx, rt);
             ctx->pc = ra;
             placeGroup(rdram, group);
         }
         void loadGroup(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t ra = ctx->r[31].uw[0], group = ctx->r[4].uw[0];
-            func_0x1d0790(rdram, ctx, rt);
+            callOriginal(func_0x1d0790, rdram, ctx, rt);
             ctx->pc = ra;
             placeGroup(rdram, group);
         }
@@ -438,7 +438,7 @@ namespace rotk
             const uint32_t at = matrixAddress(rdram, p);
             for (int i = 0; i < 16; ++i)
                 m[i] = readFloat(rdram, at + i * 4);
-            func_0x13f7e0(rdram, ctx, rt);
+            callOriginal(func_0x13f7e0, rdram, ctx, rt);
             ctx->pc = ra;
             drawPrimitive(rdram, ra, type, xyz, rgba, st, n, p, m);
         }
@@ -465,7 +465,7 @@ namespace rotk
         void makeFont(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t ra = ctx->r[31].uw[0], file = ctx->r[4].uw[0];
-            func_0x1343e0(rdram, ctx, rt);
+            callOriginal(func_0x1343e0, rdram, ctx, rt);
             ctx->pc = ra;
             const uint32_t font = ctx->r[2].uw[0] & kMask, sheet = (file + read32(rdram, file + 0x1c)) & kMask;
             Sheet s;
@@ -520,7 +520,7 @@ namespace rotk
         void beginText(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t ra = ctx->r[31].uw[0], font = ctx->r[4].uw[0] & kMask;
-            func_0x134e90(rdram, ctx, rt);
+            callOriginal(func_0x134e90, rdram, ctx, rt);
             ctx->pc = ra;
             g_textStart[font] = read32(rdram, font + 0x41c);
         }
@@ -530,7 +530,7 @@ namespace rotk
             const uint32_t ra = ctx->r[31].uw[0], font = ctx->r[4].uw[0] & kMask;
             const uint32_t from = g_textStart[font], count = read32(rdram, font + 0x450), to = read32(rdram, font + 0x41c);
             const bool strips = rdram[font + 0x458] != 0;
-            func_0x135b50(rdram, ctx, rt);
+            callOriginal(func_0x135b50, rdram, ctx, rt);
             ctx->pc = ra;
             const uint32_t record = strips ? 96 : 40;
             if (!count || !from)

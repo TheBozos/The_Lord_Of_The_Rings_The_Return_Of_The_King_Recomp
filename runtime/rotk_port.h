@@ -6,6 +6,7 @@
 #include "bozo/state.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -56,7 +57,27 @@ namespace rotk
     constexpr float kWideSqueeze = 0.75f;
     inline bool widescreen() { return false; }
     inline float wideX(float x) { return widescreen() ? 2048.0f + (x - 2048.0f) * kWideSqueeze : x; }
+    // An override's call of the game's own function (as TTA's callGame): on a copy of the context, which the engine never
+    // stops (docs/specs/kernel.md 3b). On the thread's own, a vblank due inside would leave the function at that point, and
+    // the override's return would drop the rest of it. A function that waits on another thread can't be called so: reported.
+    inline bool callOriginal(void (*fn)(uint8_t *, R5900Context *, Runtime *), uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+    {
+        const uint32_t ra = ctx->r[31].uw[0];
+        const auto leaving = ctx->leaving;
+        R5900Context own = *ctx;
+        own.leaving = 0;
+        fn(rdram, &own, rt);
+        const bool returned = own.pc == ra;
+        *ctx = own;
+        ctx->leaving = leaving;
+        if (!returned)
+            std::fprintf(stderr, "[rotk] an override's original did not return: pc 0x%x, expected 0x%x\n", own.pc, ra);
+        return returned;
+    }
+
     void setFirstLevel(int level, int player); // for tests: --level N, --player N (-1: the game's own)
+    void setWinFrame(uint32_t frame);          // for tests: --win-at FRAME
+    void testEvents(uint8_t *rdram, R5900Context *ctx, Runtime *rt);
     void setSkippableMovies(bool on);                   // START ends any movie, the opening ones too
     void addGameOption(const std::string &name);         // a switch of the game's own command line ("bypassintro")
 }

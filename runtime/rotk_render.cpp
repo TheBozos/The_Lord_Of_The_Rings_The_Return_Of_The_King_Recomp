@@ -186,6 +186,7 @@ namespace rotk
                 const uint16_t v = (bozo::port::vblankCount(rt) & 1u) == 0 ? 1 : 0;
                 std::memcpy(rdram + kField, &v, 2);
                 beginFrame();
+                testEvents(rdram, ctx, rt);
             }
             ret(ctx);
             if (shown)

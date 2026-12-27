@@ -30,7 +30,7 @@ namespace rotk
         void movieSkipRule(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t ra = ctx->r[31].uw[0];
-            func_0x208f20(rdram, ctx, rt);
+            callOriginal(func_0x208f20, rdram, ctx, rt);
             if (g_skippableMovies)
                 ctx->r[2].ud[0] = 1;
             ctx->pc = ra;
@@ -67,7 +67,7 @@ namespace rotk
                     }
                 write32(rdram, kCount, n);
             }
-            func_0x154b10(rdram, ctx, rt);
+            callOriginal(func_0x154b10, rdram, ctx, rt);
             if (given && !ctx->r[2].uw[0])
                 ctx->r[2].ud[0] = kSwitch;
             ctx->pc = ra;
@@ -88,9 +88,32 @@ namespace rotk
                     write32(rdram, kGp - 0x30ac, static_cast<uint32_t>(g_player));
                 g_level = g_player = -1;
             }
-            func_0x1f7400(rdram, ctx, rt);
+            callOriginal(func_0x1f7400, rdram, ctx, rt);
             ctx->pc = ra;
         }
+        uint32_t g_winFrame = 0;
+    }
+
+    void setWinFrame(uint32_t frame) { g_winFrame = frame; }
+
+    // --win-at, for tests: at that frame sends the event a level's script ends it with, 0x1f61c0({class 2000, -, kEndLevel,
+    // -> the arguments, -> the result}): argument 1.0 is won, 2.0 lost. Called at the frame's end, between two updates.
+    void testEvents(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+    {
+        static uint32_t frames = 0;
+        if (!g_winFrame || ++frames != g_winFrame)
+            return;
+        constexpr uint32_t kMessage = 0x2c0e88 + 0x1a0, kArguments = kMessage + 0x20, kEndLevel = 1;
+        write32(rdram, kMessage, 2000);
+        write32(rdram, kMessage + 8, kEndLevel);
+        write32(rdram, kMessage + 12, kArguments);
+        write32(rdram, kMessage + 16, kArguments + 4);
+        write32(rdram, kArguments, 0x3f800000u);
+        const uint32_t ra = ctx->r[31].uw[0];
+        ctx->r[4].ud[0] = kMessage;
+        callOriginal(func_0x1f61c0, rdram, ctx, rt);
+        ctx->r[31].sd[0] = static_cast<int32_t>(ra);
+        ctx->pc = ra;
     }
 
     void setFirstLevel(int level, int player) { g_level = level, g_player = player; }
