@@ -1,0 +1,42 @@
+# Game data (copyrighted, never commit)
+*.iso
+*.ISO
+*.bin
+*.BIN
+*.cue
+*.scp
+*.SCP
+*.sco
+*.SCO
+*.PS2
+game/
+*.elf
+*.ELF
+SLUS_*
+*.IRX
+*.irx
+*.IMG
+
+# The BozoEngine release cmake/bozo_engine.json pins (cmake/bozo_engine_fetch.cmake)
+/BozoEngine/
+/.BozoEngine-unpack/
+
+# Local build trees (generated code is derived from the game binary)
+build/
+out/
+
+# Runtime output
+mc0/
+mc1/
+imgui.ini
+*.wav
+
+# Editor / OS / tools noise
+.vscode/
+.idea/
+__pycache__/
+*.py[cod]
+.claude/settings.local.json
+
+# The player folder this machine uses (PS2X_USER_DIR: save states, memory cards, settings)
+user/
