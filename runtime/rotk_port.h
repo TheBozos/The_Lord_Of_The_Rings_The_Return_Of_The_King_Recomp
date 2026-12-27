@@ -56,6 +56,7 @@ namespace rotk
     constexpr float kWideSqueeze = 0.75f;
     inline bool widescreen() { return false; }
     inline float wideX(float x) { return widescreen() ? 2048.0f + (x - 2048.0f) * kWideSqueeze : x; }
+    void setFirstLevel(int level, int player); // for tests: --level N, --player N (-1: the game's own)
     void setSkippableMovies(bool on);                   // START ends any movie, the opening ones too
     void addGameOption(const std::string &name);         // a switch of the game's own command line ("bypassintro")
 }

@@ -66,6 +66,7 @@ int main(int argc, char **argv)
 #endif
     options.frames = window ? 0 : 600;
     std::string dumpRam;
+    int level = -1, player = -1; // --level 0..17, --player 0..8: a test's first level (rotk_port.cpp)
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
@@ -98,6 +99,10 @@ int main(int argc, char **argv)
             rotk::setSkippableMovies(true);
         else if (a == "--game-option" && more)
             rotk::addGameOption(argv[++i]);
+        else if (a == "--level" && more)
+            level = std::stoi(argv[++i]);
+        else if (a == "--player" && more)
+            player = std::stoi(argv[++i]);
         else if (a == "--hidden")
             hidden = true;
         else if (a == "--headless")
@@ -115,11 +120,13 @@ int main(int argc, char **argv)
             std::fprintf(stderr, "Usage: rotk [--frames N] [--headless] [--hidden] [--elf FILE] [--iso FILE] [--symbols FILE]\n"
                                  "            [--card-dir DIR] [--pad-script FILE] [--pad-script2 FILE] [--dump-ram FILE]\n"
                                  "            [--capture-dir DIR] [--capture-frame N] [--fullscreen] [--skip-movies] [--game-option NAME]\n"
+                                 "            [--level N] [--player N]\n"
                                  "            [--profile-io] [--load-state FILE] [--save-state FILE --save-state-at FRAME]\n");
             return a == "--help" ? 0 : 2;
         }
     }
 
+    rotk::setFirstLevel(level, player);
     const bool scripted = !options.padScript.empty();
     const auto fail = [&](const std::string &message)
     {
