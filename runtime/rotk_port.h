@@ -33,5 +33,5 @@ namespace rotk
     void installRender(bozo::port::Registry &registry); // rotk_render.cpp
     void installTwoD(bozo::port::Registry &registry);   // rotk_2d.cpp
     void twoDState(bozo::state::Archive &archive);      // what the 2D was told once: placed textures, glyph sheets
-    void setSkippableLogos(bool on);                    // START ends the opening logos too (the disc does not let it)
+    void setSkippableMovies(bool on);                   // START ends any movie, the opening ones too
 }

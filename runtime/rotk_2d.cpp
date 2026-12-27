@@ -291,6 +291,9 @@ namespace rotk
         void drawPrimitive(const uint8_t *rdram, uint32_t ra, uint32_t type, uint32_t xyz, uint32_t rgba, uint32_t st, uint32_t n,
                            uint32_t p, const float m[16])
         {
+            // The movie player's four strips (0x1fbf50) show the picture the backdrop already is (rotk_render.cpp).
+            if (ra == 0x1fc4e0u)
+                return;
             const uint32_t ds = read32(rdram, kDrawState);
             const uint64_t prmode = read64(rdram, ds + kDsPrmode), alpha = read64(rdram, ds + kDsAlpha),
                            test = read64(rdram, ds + kDsTest), frameReg = read64(rdram, ds + kDsFrame),
