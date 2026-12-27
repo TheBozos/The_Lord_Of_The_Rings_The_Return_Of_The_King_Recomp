@@ -54,6 +54,7 @@ int main(int argc, char **argv)
     // The game waits for EA's sound driver (compiled, rotk_audio.cpp) to answer commands before its first frame.
     options.advanceLibrariesWhileStalled = true;
     bool window = false;
+    bool hidden = false; // --hidden: a test in real time, nothing shown and nothing of the player's settings used
 #ifdef ROTK_WITH_WINDOW
     window = true;
     bozo::app::setIdentity({"The Return of the King", "The_Lord_Of_The_Rings_The_Return_Of_The_King_Recomp",
@@ -97,6 +98,8 @@ int main(int argc, char **argv)
             rotk::setSkippableMovies(true);
         else if (a == "--game-option" && more)
             rotk::addGameOption(argv[++i]);
+        else if (a == "--hidden")
+            hidden = true;
         else if (a == "--headless")
             window = false;
 #ifdef ROTK_WITH_WINDOW
@@ -109,7 +112,7 @@ int main(int argc, char **argv)
 #endif
         else
         {
-            std::fprintf(stderr, "Usage: rotk [--frames N] [--headless] [--elf FILE] [--iso FILE] [--symbols FILE]\n"
+            std::fprintf(stderr, "Usage: rotk [--frames N] [--headless] [--hidden] [--elf FILE] [--iso FILE] [--symbols FILE]\n"
                                  "            [--card-dir DIR] [--pad-script FILE] [--pad-script2 FILE] [--dump-ram FILE]\n"
                                  "            [--capture-dir DIR] [--capture-frame N] [--fullscreen] [--skip-movies] [--game-option NAME]\n"
                                  "            [--profile-io] [--load-state FILE] [--save-state FILE --save-state-at FRAME]\n");
@@ -122,7 +125,7 @@ int main(int argc, char **argv)
     {
         std::fprintf(stderr, "%s\n", message.c_str());
 #ifdef ROTK_WITH_WINDOW
-        if (window && !scripted)
+        if (window && !scripted && !hidden)
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "The Return of the King", message.c_str(), nullptr);
 #endif
         return 2;
@@ -139,7 +142,7 @@ int main(int argc, char **argv)
     const bool deterministic = std::getenv("ROTK_DETERMINISTIC") != nullptr;
     options.realTime = window && !deterministic;
 #ifdef ROTK_WITH_WINDOW
-    if (window && !scripted && !deterministic)
+    if (window && !scripted && !deterministic && !hidden)
     {
         bozo::app::video::loadAtStartup(windowOptions.width, windowOptions.height);
         windowOptions.videoSettings = true;
@@ -152,7 +155,7 @@ int main(int argc, char **argv)
             }
     }
     // A test never shows anything on the player's screen, takes the focus or makes a sound.
-    if (scripted || deterministic)
+    if (scripted || deterministic || hidden)
     {
         SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
         windowOptions.hidden = true;
@@ -213,9 +216,9 @@ int main(int argc, char **argv)
     audioOptions.latencyMs = 64.0;
     audioOptions.maxQueueMs = 160.0;
     bozo::app::AudioDevice audio(audioOptions);
-    if (window && !scripted)
+    if (window && !scripted && !hidden)
         host.libraries().pad.input = &devices;
-    const bool sound = window && !scripted && !deterministic;
+    const bool sound = window && !scripted && !deterministic && !hidden;
     host.onAudio = [&](uint64_t, const int16_t *pcm, size_t count)
     {
         if (sound)

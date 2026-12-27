@@ -26,18 +26,21 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Milestone | |
 |---|:---:|
 | Disc layout, executable sections and IOP modules mapped | ✅ |
-| Whole program recompiled by bozo-recomp (trial done; code and data still to be split) | 🔧 |
-| Library symbol map for the executable | 🔧 |
+| Whole program recompiled by bozo-recomp | ✅ |
+| Library symbol map for the executable | ✅ |
+| Port build (`rotk-headless`, `rotk`) linked against BozoEngine | ✅ |
+| Boot, legal screen, movies | ✅ |
+| 2D pictures, text and stills drawn natively | ✅ |
+| Main menu and its screens (one player, co-op, options, credits) | 🔧 |
+| Sound (EA's driver, compiled from the disc) | 🔧 |
+| Gameplay: the first level starts and runs, its 3D scene is not drawn yet | 🔧 |
 | Scene packs, meshes, skins and textures read offline | 🔧 |
-| Port build (`rotk-headless`, `rotk`) linked against BozoEngine | ⏳ |
-| Boot, memory-card check, logos | ⏳ |
-| Title screen and menus | ⏳ |
-| Gameplay | ⏳ |
-| Save states, memory-card saves | ⏳ |
+| Save states | 🔧 |
+| Memory-card saves | ⏳ |
 | Linux build | ⏳ |
 
-✅ works · 🔧 in progress · ⏳ not reached yet. **Nothing runs yet**: there is no runtime in this repository so far, and
-the build commands below are the plan. Online play is out of scope.
+✅ works · 🔧 in progress · ⏳ not reached yet. **Not playable yet**: the menus work, the levels have no 3D picture. Online
+play is out of scope: the menu's entry answers that no network adaptor is connected.
 
 ## Building
 

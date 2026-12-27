@@ -93,9 +93,53 @@ with its evidence here.
 6,491 functions, 419,775 instructions. Not translated besides data taken for code: pmadduw x1, pdivuw x2, vrget x1, and
 the TLB instructions.
 
+## Boot to the main menu
+
+- Legal text (frames 0-310), the `LOGOS` reel, the film `HELMFMV1`, then **the first level, not a menu**: 0x1f8790 and
+  0x1f85f0 choose between state 0x0b (the introduction) and 0x11 (the front end) by bit 2 of gp+0x273a, by `-online` and
+  by `-bypassintro`; 0x1f9450 enters a state. A player gets to the main menu by Pause > Exit To Menu > Yes.
+- `--game-option NAME` answers a switch of the game's own command line (0x154b10 looks it up in {name, value} pairs at
+  0x2c0e88, count 0x2c1088). `bypassintro` goes to the "load game / new game" screen.
+- Movies: 0x208f20 says whether a movie may be skipped, from the table 0x2a67c0 ("LOGOS" 0: never). `--skip-movies`
+  answers 1 for all. The button is **Cross**: 0x207fb0 tests every bit but bit 0 (mask 0xfffe), and Start is 0x0001.
+- Pads: 0x137320 updates two records at gp+0x10a0 (0x28 each: sticks as floats, buttons +0x10, the update before +0x12).
+  0x137810(pad, mask, kind): 0 held, 1 up, 2 pressed, 3 released. Bits: Start 0x0001, Up 0x0100, Down 0x0200, Cross 0x2000.
+- 0x24e3c0 is the menus' input: buttons first, then the left stick, each its own event to *(gp-0x54c) (0x24ee20; event 2 =
+  down). BozoEngine's pad *scripts* push the stick along with the D-pad, so a scripted `DOWN` moves twice here: scripts
+  use `LDOWN`, `LUP`... A gamepad's D-pad and the keyboard do not do that.
+
+## D_CTRL by bytes
+
+The scratchpad packet writer (state *(gp-0x7bb0): two 8 KB halves, sent by the from-scratchpad channel) turns D_CTRL's
+MFIFO bits off with a byte load and store of 0x1000e000: 0x13bc80, and inlined in 0x13bfb0, 0x13c470, 0x13c9b0, 0x13cef0,
+0x13d3e0, 0x13d960, 0x13f420. Engine 0.7.106 takes that register as a word only and stops ("unhandled device read").
+`tools/rotk_prepare.py` makes the 16 instructions word accesses in the recompiler's input; the same bits are written. To
+drop when the engine takes the byte form.
+
+## 2D
+
+- Draw state *(gp-0x7af0), {value, register} pairs: ALPHA +0x6e0, SCISSOR +0x6f0, ZBUF +0x700, FBA +0x710, TEST +0x720,
+  FRAME +0x730, XYOFFSET +0x740, CLAMP +0x750, TEX0 +0x780, TEX1 +0x790, PRMODE +0xc80, TEXA +0xca0; dirty bits +0xd00,
+  flush 0x140e40. Evidence: the register numbers beside the values.
+- 0x13f7e0(prim, xyz, rgba, st, n) draws immediate primitives (TTA's 0x218910). 0x1477e0 is the frame clear.
+- Texture groups are TTA's format; 0x1d0930 and 0x1d0790 send one to video memory. `tools/rotk_textures.py` converts all
+  of them (436 groups, 3,930 records, 1,987 pictures); the runtime finds a group by a hash of its pixels.
+- Fonts: 0x1343e0 makes one; 0x134e90 starts a packet, 0x1350b0(font, text object, string) appends glyphs, 0x135b50 ends
+  it. The runtime takes the glyphs at 0x135b50: 0x1350b0 calls itself for shadows, and an override is left at a
+  recursive call's return (BozoEngine's kernel.md, 3b), which lost the text and kept the shadows.
+- Stills are `ipum` pictures whose size word counts the bytes after its first 8; BozoEngine 0.7.106 reads it as the whole
+  file and drops the end code. `showStill` corrects the word in a copy.
+
+## Checked (27 December 2026)
+
+- Headless from the main menu: 11,000 frames idle, and each of the five entries for about 1,350 frames: no stop.
+- Window at real speed on the main menu: 60.0 frames a second, no picture over 20 ms.
+- Not checked: sound by ear, saving and loading on the memory card, co-op past its first screen.
+- To look at: Options shows difficulty Easy when opened from the main menu after Exit To Menu, Normal from the pause menu.
+  Possibly the game's own reset. Depth-tested effects are drawn over the 3D scene until that scene exists.
+
 ## Next
 
-1. Split code and data; carry TTA's names over; name the RPC calls.
-2. CMake and headless runner from TTA's; module answers above; boot to the first idle.
-3. AUDIOPF, movies, pads, memory card.
-4. Graphics: static meshes and skins from TTA's converters and hooks; then the UI, which is new work.
+1. 3D: static meshes and skins, from TTA's converters and hooks.
+2. The memory card: new game, save, load.
+3. Sound by ear; co-op with two pads.
