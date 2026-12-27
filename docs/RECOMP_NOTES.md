@@ -155,6 +155,9 @@ drop when the engine takes the byte form.
 - Textures: level groups pass through 0x1721a0, characters' through 0x1fd300.
 - Lights: 0x18c9c0 adds up the light boxes a character stands in (list 0x304210, 12 bytes an entry, count gp+0x4008; type at
   +0x10, half size +0x20, position +0x70, ten coefficients +0xe0) into character+0x1a0; 0x18b960 tests one box.
+- Which converted model a resource in memory is: by its header, then by the CRC-32 of 64-byte blocks of its geometry. With TTA's 512-byte blocks 17 small props (arrows, thrown weapons, Gandalf's second weapon) had no block left as on the disc, because 0x17fef0 turns a skin's offsets into pointers in place, and the first model with the same header was drawn for them (level 10 drew a model of PAT01). `ROTK_3D_TRACE=2` prints the score, the next best, and AMBIGUOUS on a tie. The one tie left (Cobj 10 / 11 and 12 / 13 of the same packs) has the same geometry; the textures come from memory.
+- A skin's sections: kind 1 is geometry, kind 3 the table of the sections' names, 16 bytes each (0x20edb0 looks for it): `01` the body, `05` the shadow, `01SWORD`, `01SHIELD`, `01HELMET`... 0x20f6f0 turns the names into the visibility mask. The Uruk in the opening scene of level 14 (CIR01 scbm 12) has `01` and `05` only: it carries no weapon on the disc.
+- The material name `default` gets an empty binding from the game itself (0x17fef0 compares its first 7 letters, string 0x2918a8). No pack has such a texture; where it is a model's only material and was measured (MIN02 13, CIR00 32, SHE01 11), the model is a dummy triangle a few hundredths wide.
 
 ## Wider pictures
 

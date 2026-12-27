@@ -16,9 +16,9 @@ static batches, the skin and shadow batches are that tool's. This game's differe
 
 Output: <n>.mesh, one per distinct payload; meshes.idx: 'ROTI', u32 count, per mesh {u32 n, u32 node count, u32 size word
 (HEAD +0x14), u32 slot count, u32 payload size}; index.txt, for people. A mesh, little endian:
-    header : 'ROTM' u32 version (1), u32 node count, char[4] type, u32 index, u32 payload size
+    header : 'ROTM' u32 version (2), u32 node count, char[4] type, u32 index, u32 payload size
     node   : u32 record offset, i8 shader type, u8 kind (0 static, 2 nothing to draw, 3 skinned), u16 node#, u32 batch
-             count, the geometry {u32 offset in the payload, u32 length, u32 block count, the CRC-32 of each 512-byte
+             count, the geometry {u32 offset in the payload, u32 length, u32 block count, the CRC-32 of each 64-byte
              block}, then the batches; kind 3 instead: u32 section count, per section {u32 section index (its bit in the
              visibility mask), u32 batch count, batches}
     batch  : u64 texture id, u32 where the TEX0 is in the payload (bit 31: a pointer to {id, TEX0, TEX1}; 0xffffffff
@@ -42,7 +42,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rotk_scp as scp_reader  # noqa: E402
 
 MESH_TYPES = ('ter ', 'Cobj', 'scbm')
-VERSION = 1
+VERSION = 2
+FINGERPRINT = 64  # bytes a block: the game writes pointers into a skin's tables, and in a small prop a larger block has some
 
 # ----------------------------------------------------------------------------------------
 # LLObj node tree (0x13ecd0)
@@ -76,7 +77,7 @@ def walk_nodes(p):
             size = struct.unpack_from('<I', p, cur + 4)[0]
             n['geo'], n['geo_end'] = cur + 0x80, cur + 8 + size
             g = p[n['geo']:n['geo_end']]
-            n['fingerprint'] = (n['geo'], len(g), [zlib.crc32(g[i:i + 512]) for i in range(0, len(g), 512)])
+            n['fingerprint'] = (n['geo'], len(g), [zlib.crc32(g[i:i + FINGERPRINT]) for i in range(0, len(g), FINGERPRINT)])
             cur += 8 + size
         n.setdefault('fingerprint', (0, 0, []))
         nodes.append(n)

@@ -77,6 +77,10 @@ namespace rotk
         // ---- The converted meshes (tools/rotk_meshes.py, format in its docstring) ----------------------------------------
         constexpr uint32_t kNoTexture = 0xffffffffu, kThroughPointer = 0x80000000u;
 
+        // Bytes a block of a geometry's fingerprint (tools/rotk_meshes.py). The game writes pointers into a skin's tables: with
+        // 512-byte blocks a small prop kept none intact, and one of the other props with the same header was drawn for it.
+        constexpr uint32_t kFingerprint = 64;
+
         struct Batch
         {
             uint64_t texture = 0;           // the texture's name on the disc (traces)
@@ -242,7 +246,7 @@ namespace rotk
             auto mesh = std::make_shared<Mesh>();
             char magic[4], type[5] = {};
             uint32_t version = 0, nodes = 0, index = 0, size = 0;
-            bool ok = std::fread(magic, 1, 4, f) == 4 && std::memcmp(magic, "ROTM", 4) == 0 && get(f, version) && version == 1 &&
+            bool ok = std::fread(magic, 1, 4, f) == 4 && std::memcmp(magic, "ROTM", 4) == 0 && get(f, version) && version == 2 &&
                       get(f, nodes) && std::fread(type, 1, 4, f) == 4 && get(f, index) && get(f, size);
             mesh->name = std::string(type) + " " + std::to_string(index);
             for (uint32_t n = 0; ok && n < nodes; ++n)
@@ -250,7 +254,7 @@ namespace rotk
                 Node node;
                 uint32_t offset = 0, batchCount = 0, blocks = 0;
                 ok = get(f, offset) && get(f, node.shader) && get(f, node.kind) && get(f, node.number) && get(f, batchCount) &&
-                     get(f, node.geoOffset) && get(f, node.geoLength) && get(f, blocks) && blocks == (node.geoLength + 511) / 512;
+                     get(f, node.geoOffset) && get(f, node.geoLength) && get(f, blocks) && blocks == (node.geoLength + kFingerprint - 1) / kFingerprint;
                 if (!ok)
                     break;
                 node.geoBlocks.resize(blocks);
@@ -301,7 +305,7 @@ namespace rotk
             return c ^ 0xffffffffu;
         }
 
-        // How many 512-byte blocks of a mesh's geometry the resource at `payload` still has as they were on the disc: the
+        // How many 64-byte blocks of a mesh's geometry the resource at `payload` still has as they were on the disc: the
         // game writes TEX0 and TEX1 into static geometry and pointers into a skin's tables, nothing else.
         uint32_t geometryScore(const uint8_t *rdram, const Mesh &m, uint32_t payload)
         {
@@ -309,7 +313,7 @@ namespace rotk
             for (const auto &[offset, node] : m.byOffset)
                 for (uint32_t b = 0; b < node.geoBlocks.size(); ++b)
                 {
-                    const uint32_t at = b * 512, n = std::min<uint32_t>(512, node.geoLength - at);
+                    const uint32_t at = b * kFingerprint, n = std::min<uint32_t>(kFingerprint, node.geoLength - at);
                     if (crc32(rdram, payload + node.geoOffset + at, n) == node.geoBlocks[b])
                         ++score;
                 }
@@ -363,7 +367,7 @@ namespace rotk
             const auto key = std::make_tuple(read32(rdram, payload + 0x10) & 0xffffu, read32(rdram, payload + 0x14),
                                              read32(rdram, payload + 0x18));
             std::shared_ptr<const Mesh> best;
-            uint32_t bestScore = 0;
+            uint32_t bestScore = 0, second = 0;
             if (const auto it = meshIndex().find(key); it != meshIndex().end())
                 for (uint32_t file : it->second)
                 {
@@ -374,13 +378,16 @@ namespace rotk
                         continue;
                     const uint32_t score = it->second.size() == 1 ? 1 : geometryScore(rdram, *mesh, payload);
                     if (!best || score > bestScore)
-                        best = mesh, bestScore = score;
+                        second = bestScore, best = mesh, bestScore = score;
+                    else
+                        second = std::max(second, score);
                 }
             if (!best && traceLevel() >= 1)
                 std::printf("[rotk:3d] frame %u: the mesh at %x (%u nodes, size %x, %u slots) is not converted\n", frame(rdram), payload,
                             std::get<0>(key), std::get<1>(key), std::get<2>(key));
             else if (traceLevel() >= 2)
-                std::printf("[rotk:3d] frame %u: mesh at %x is %s\n", frame(rdram), payload, best->name.c_str());
+                std::printf("[rotk:3d] frame %u: mesh at %x is %s%s (%u blocks, the next best %u)\n", frame(rdram), payload, best->name.c_str(),
+                            bestScore <= second ? ", AMBIGUOUS" : "", bestScore, second);
             return (g_meshAt[payload] = std::move(best)).get();
         }
 
