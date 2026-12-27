@@ -93,6 +93,8 @@ int main(int argc, char **argv)
             dumpRam = argv[++i];
         else if (a == "--profile-io")
             options.profileIo = true;
+        else if (a == "--skip-logos")
+            rotk::setSkippableLogos(true);
         else if (a == "--headless")
             window = false;
 #ifdef ROTK_WITH_WINDOW
@@ -107,7 +109,7 @@ int main(int argc, char **argv)
         {
             std::fprintf(stderr, "Usage: rotk [--frames N] [--headless] [--elf FILE] [--iso FILE] [--symbols FILE]\n"
                                  "            [--card-dir DIR] [--pad-script FILE] [--pad-script2 FILE] [--dump-ram FILE]\n"
-                                 "            [--capture-dir DIR] [--capture-frame N] [--fullscreen] [--profile-io]\n"
+                                 "            [--capture-dir DIR] [--capture-frame N] [--fullscreen] [--skip-logos] [--profile-io]\n"
                                  "            [--load-state FILE] [--save-state FILE --save-state-at FRAME]\n");
             return a == "--help" ? 0 : 2;
         }
@@ -164,7 +166,7 @@ int main(int argc, char **argv)
     d.setFunctions(rotk_function_table, rotk_function_count, rotk_resume_table, rotk_resume_count);
     bozo::port::Registry registry;
     rotk::install(d.runtime(), registry);
-    host.stateSections()->add({"rotk", [](bozo::state::Archive &a) { rotk::audioState(a); },
+    host.stateSections()->add({"rotk", [](bozo::state::Archive &a) { rotk::audioState(a); rotk::twoDState(a); },
                                [] { return rotk::audioUnsaveable(); }});
     std::string error;
     if (!host.setUp(d, rotk_external_table, rotk_external_count, &registry, error))

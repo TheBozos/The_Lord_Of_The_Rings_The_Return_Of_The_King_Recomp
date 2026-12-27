@@ -2,6 +2,7 @@
 #include "rotk_port.h"
 
 #include "rotk_audio.h"
+#include "rotk_functions.h"
 
 namespace rotk
 {
@@ -18,13 +19,29 @@ namespace rotk
         // sceIpuInit (0x1189b0): resets the IPU and loads its default matrices through its FIFO. There is no IPU (libmpeg
         // decodes natively); the game calls it at boot besides sceMpegInit.
         void ipuInit(uint8_t *, R5900Context *ctx, Runtime *) { ret(ctx); }
+
+        // 0x208f20(movie name): may START end this movie? The table at 0x2a67c0 gives "LOGOS" (the boot's reel) 0, never,
+        // and the others 1. The developers' option "skipallmovies" answers 1 for all; the player's setting does the same.
+        bool g_skippableLogos = false;
+        void movieSkipRule(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t ra = ctx->r[31].uw[0];
+            func_0x208f20(rdram, ctx, rt);
+            if (g_skippableLogos && ctx->r[2].uw[0] == 0)
+                ctx->r[2].ud[0] = 1;
+            ctx->pc = ra;
+        }
     }
+
+    void setSkippableLogos(bool on) { g_skippableLogos = on; }
 
     void install(Runtime &, bozo::port::Registry &registry)
     {
         installAudioOverrides(registry);
         installVu0(registry);
         installRender(registry);
+        installTwoD(registry);
+        registry.registerFunction(0x208f20, movieSkipRule);
         registry.registerFunction(0x1557f0, stopModule);
         registry.registerFunction(0x1189b0, ipuInit);
     }

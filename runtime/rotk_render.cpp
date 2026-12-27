@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 namespace rotk
 {
@@ -109,8 +110,16 @@ namespace rotk
             g_stillBytes = bytes;
             g_stillHash = hash;
             g_still = nullptr;
+            // This game's header counts the bytes after its first 8; BozoEngine (0.7.106) reads the count as the whole
+            // file's and would cut the end code off, so it is given one that is.
+            std::vector<uint8_t> file(rdram + at, rdram + at + size);
+            if (size >= 16)
+            {
+                const uint32_t whole = read32(rdram, at + 4) + 8;
+                std::memcpy(file.data() + 4, &whole, 4);
+            }
             bozo::libs::IpuStream stream;
-            if (!stream.open(rdram + at, size))
+            if (!stream.open(file.data(), file.size()))
             {
                 std::fprintf(stderr, "[rotk:render] the picture at 0x%x (%u bytes) is not an IPU stream%s\n", at, bytes,
                              bozo::libs::IpuStream::available() ? "" : ": this build's FFmpeg has no IPU decoder");
