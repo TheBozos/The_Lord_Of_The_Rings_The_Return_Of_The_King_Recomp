@@ -47,12 +47,6 @@ namespace rotk
             std::memcpy(&v, rdram + (address & kMask), 8);
             return v;
         }
-        uint16_t read16(const uint8_t *rdram, uint32_t address)
-        {
-            uint16_t v;
-            std::memcpy(&v, rdram + (address & kMask), 2);
-            return v;
-        }
 
         // ROTK_2D_TRACE=1: what is not drawn and why; 2: each draw; 3: each texture group's records too.
         int traceLevel()
@@ -148,6 +142,36 @@ namespace rotk
             return (h ^ bytes) * 0x100000001b3ull;
         }
 
+        // The converted files of a group's records; null when the group is not converted. The hash of its pixels is kept with
+        // a thin sample of them: the level's groups, 400 KiB each, are sent several times a frame.
+        const std::vector<std::string> *groupFiles(const uint8_t *rdram, uint32_t group)
+        {
+            const uint32_t bytes = read16(rdram, group + 0x10) * 256u, pixels = read32(rdram, group + 0x28) & kMask;
+            if (!bytes || pixels + bytes > 0x2000000u)
+                return nullptr;
+            struct Known
+            {
+                uint32_t bytes = 0;
+                uint64_t sample = 0;
+                const std::vector<std::string> *files = nullptr;
+            };
+            static std::unordered_map<uint32_t, Known> known;
+            uint64_t sample = bytes;
+            for (uint32_t at = 0; at + 8 <= bytes; at += std::max(bytes / 256u, 8u) & ~7u)
+            {
+                uint64_t v;
+                std::memcpy(&v, rdram + pixels + at, 8);
+                sample = (sample ^ v) * 0x100000001b3ull;
+            }
+            Known &k = known[pixels];
+            if (k.bytes != bytes || k.sample != sample)
+            {
+                const auto it = index().find(groupHash(rdram + pixels, bytes));
+                k = {bytes, sample, it == index().end() ? nullptr : &it->second};
+            }
+            return k.files;
+        }
+
         // A texture group in memory (0x1d0860 fixed its pointers up): +0x10 u16 pixel blocks of 256 bytes, +0x12 u16
         // records, +0x20 -> the records (0x50 bytes: +0x10 TBP0 as placed, +0x3c PSM, +0x3f / +0x40 log2 of the size),
         // +0x28 -> the pixel block.
@@ -157,17 +181,15 @@ namespace rotk
             const uint32_t records = read32(rdram, group + 0x20), pixels = read32(rdram, group + 0x28) & kMask;
             if (!bytes || pixels + bytes > 0x2000000u || count > 4096)
                 return;
-            const uint64_t hash = groupHash(rdram + pixels, bytes);
-            const auto it = index().find(hash);
-            if (it == index().end() && traceLevel() >= 1)
-                std::printf("[rotk:2d] frame %u: group %x (%u records, %u bytes) %016llx is not converted\n", frame(rdram),
-                            group, count, bytes, static_cast<unsigned long long>(hash));
+            const std::vector<std::string> *files = groupFiles(rdram, group);
+            if (!files && traceLevel() >= 1)
+                std::printf("[rotk:2d] frame %u: group %x (%u records, %u bytes) is not converted\n", frame(rdram), group, count, bytes);
             for (uint32_t i = 0; i < count; ++i)
             {
                 const uint32_t r = records + i * 0x50;
                 Placed p;
-                if (it != index().end() && i < it->second.size())
-                    p.file = it->second[i];
+                if (files && i < files->size())
+                    p.file = (*files)[i];
                 p.logWidth = rdram[(r + 0x3f) & kMask];
                 p.logHeight = rdram[(r + 0x40) & kMask];
                 const uint32_t tbp = read16(rdram, r + 0x10), psm = rdram[(r + 0x3c) & kMask];
@@ -595,6 +617,15 @@ namespace rotk
             *solid = it->second;
         }
         return picture;
+    }
+
+    std::shared_ptr<const bozo::render::Texture> recordTexture(const uint8_t *rdram, uint32_t group, uint32_t record)
+    {
+        if (!group || !record)
+            return nullptr;
+        const std::vector<std::string> *files = groupFiles(rdram, group);
+        const uint32_t i = (record - read32(rdram, group + 0x20)) / 0x50u;
+        return files && i < files->size() && !(*files)[i].empty() ? texture((*files)[i]) : nullptr;
     }
 
     void installTwoD(bozo::port::Registry &registry)

@@ -1020,6 +1020,17 @@ namespace rotk
                             static_cast<uint32_t>(tex0 & 0x3fffu), static_cast<uint32_t>((tex0 >> 20) & 0x3fu));
         }
 
+        // An ALPHA register's blend.
+        void gsBlend(bozo::render::Material &material, uint64_t alpha)
+        {
+            material.gsBlend = true;
+            material.blendA = static_cast<uint8_t>(alpha & 3u);
+            material.blendB = static_cast<uint8_t>((alpha >> 2) & 3u);
+            material.blendC = static_cast<uint8_t>((alpha >> 4) & 3u);
+            material.blendD = static_cast<uint8_t>((alpha >> 6) & 3u);
+            material.blendFix = static_cast<uint8_t>((alpha >> 32) & 0xffu);
+        }
+
         // The displayed frame is double-buffered at FBP 0 and 0x70; a pass into another target has its own camera.
         bool intoFrame(const uint8_t *rdram)
         {
@@ -1083,12 +1094,7 @@ namespace rotk
                 }
                 if (batch.prim & 0x40u)
                 {
-                    material.gsBlend = true;
-                    material.blendA = static_cast<uint8_t>(alpha & 3u);
-                    material.blendB = static_cast<uint8_t>((alpha >> 2) & 3u);
-                    material.blendC = static_cast<uint8_t>((alpha >> 4) & 3u);
-                    material.blendD = static_cast<uint8_t>((alpha >> 6) & 3u);
-                    material.blendFix = static_cast<uint8_t>((alpha >> 32) & 0xffu);
+                    gsBlend(material, alpha);
                 }
                 if ((test & 0x10000u) && ((test >> 17) & 3u) == 1u) // ZTST ALWAYS
                     material.depthTest = false;
@@ -1776,6 +1782,202 @@ namespace rotk
             g_shadowCount = 0;
         }
 
+        // ---- Particles: shader type 9, the engine's Glows ----------------------------------------------------------------
+        // TTA's drawGlow with this game's system S = *(instance + 4): +0x84 bit 2 attached (the matrix at +0x94), +0xa8 the
+        // ring's blocks (of 16 particles), +0xaa which half of the double buffer is written, +0xc0 / +0xc4 per half {u16 live
+        // particles, u16 the first}, +0xcc its texture's record, +0xd0 the record's group, +0xec -> its description (the
+        // texture's name at +0x70), +0xf0 -> the constants, +0x100 the state's A+D packet (TEX0, ALPHA), +0x1f0 -> the blocks,
+        // 0x300 bytes for each half. A block (0x1480a0 lays it out): +0xc three 16-float columns: A the age, B the size at
+        // birth, C the alpha's rate; +0xd0 16 x {position xyz + angle w, velocity xyz + spin w}; +0x2d4 16 tints, RGBA5551
+        // (0x10 is 1.0; the top bit mirrors the texture across U).
+        // The constants: +0x10 gravity g (w: the atlas jitter), +0x20 the colour's rate, +0x30 / +0x40 the colour's floor /
+        // ceiling, +0x50 the colour at birth, +0x60 (anchor x y, the spin's age cap, its damping), +0x70 (drag, size cap,
+        // growth, the velocity's reach), +0x80 (atlas rate x y, the alpha cap's rate, the alpha cap), +0x90 (atlas count x y,
+        // a frame's width and height).
+        // Per particle (A the age): position + d (1 - 1 / (1 + drag A)^4) + g A, d = (velocity - g) x reach; angle + spin
+        // (1 - damping t) t, t = min(A, cap); half size (B + growth A, 0..cap) x focal / w, y by the aspect; colour
+        // (birth + rate A) x tint, alpha min(birth + C A, cap + capRate A), both clamped to floor..ceiling; a screen-space
+        // quad, two triangles.
+        void drawGlow(const uint8_t *rdram, uint32_t s, uint32_t half)
+        {
+            const uint32_t packet = read32(rdram, s + 0xf0);
+            if (!packet || !intoFrame(rdram))
+                return;
+            const auto c = [&](int q, int i) { return readFloat(rdram, packet + 0x10u + static_cast<uint32_t>(q - 24) * 16u + i * 4u); };
+            const uint32_t ds = read32(rdram, kDrawState), rc = renderContext(rdram);
+            float m[16];
+            for (int i = 0; i < 16; ++i)
+                m[i] = readFloat(rdram, rc + 0x2e0 + i * 4);
+            const float focal = readFloat(rdram, rc + 0x524), 
+                        aspect = std::fabs(readFloat(rdram, rc + 0x444) / readFloat(rdram, rc + 0x440)) * readFloat(rdram, rc + 0x540) /
+                                 readFloat(rdram, rc + 0x544); // the viewport's over the view's half slopes
+            uint64_t tex0 = 0, alpha = read64(rdram, ds + kDsAlpha);
+            const uint64_t test = read64(rdram, ds + kDsTest);
+            for (uint32_t at = s + 0x140; at < s + 0x1f0; at += 16)
+                if (const uint32_t reg = read32(rdram, at + 8); reg == 0x06)
+                    tex0 = read64(rdram, at);
+                else if (reg == 0x42)
+                    alpha = read64(rdram, at);
+            const auto texture = recordTexture(rdram, read32(rdram, s + 0xd0), read32(rdram, s + 0xcc));
+            static std::vector<bozo::render::Vertex> triangles;
+            static std::vector<uint64_t> ids; // per triangle: the system, the ring's slot, the particle's birth data
+            triangles.clear();
+            ids.clear();
+            const uint32_t blocks = read16(rdram, s + 0xa8), slots = blocks * 16u;
+            uint32_t left = std::min<uint32_t>(read16(rdram, s + 0xc0 + half * 4u), slots), slot = read16(rdram, s + 0xc2 + half * 4u);
+            while (left && slots)
+            {
+                slot %= slots;
+                const uint32_t ringBlock = slot / 16u, first = slot % 16u, run = std::min(left, 16u - first);
+                slot += run;
+                left -= run;
+                const uint32_t start = read32(rdram, s + 0x1f0 + ringBlock * 4u);
+                if (start < 0x100000u || start >= 0x2000000u)
+                    break;
+                const uint32_t block = start + half * 0x300u;
+                for (uint32_t i = first; i < first + run; ++i)
+                {
+                    const float age = readFloat(rdram, block + 0xc + i * 4), birthSize = readFloat(rdram, block + 0x4c + i * 4);
+                    const float alphaRate = readFloat(rdram, block + 0x8c + i * 4);
+                    const uint32_t p = block + 0xd0 + i * 32;
+                    const auto f = [&](uint32_t o) { return readFloat(rdram, p + o); };
+                    const uint16_t tint = read16(rdram, block + 0x2d4 + i * 2);
+                    // Spin, damped, over the capped age.
+                    const float t = std::min(c(29, 2), age);
+                    float angle = f(0xc) + f(0x1c) * (1.0f - c(29, 3) * t) * t;
+                    angle -= 6.2831853f * std::nearbyint(angle / 6.2831853f);
+                    // Motion: the velocity fades by the drag, gravity adds up.
+                    const float drag = 1.0f + c(30, 0) * age, fade = 1.0f / (drag * drag * drag * drag);
+                    float world[3];
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        const float d = (f(0x10 + k * 4) - c(24, k)) * c(30, 3);
+                        world[k] = f(k * 4) + d * (1.0f - fade) + c(24, k) * age;
+                    }
+                    const float cx = m[0] * world[0] + m[4] * world[1] + m[8] * world[2] + m[12];
+                    const float cy = m[1] * world[0] + m[5] * world[1] + m[9] * world[2] + m[13];
+                    const float cz = m[2] * world[0] + m[6] * world[1] + m[10] * world[2] + m[14];
+                    const float cw = m[3] * world[0] + m[7] * world[1] + m[11] * world[2] + m[15];
+                    if (!(cw > 1.0e-4f))
+                        continue;
+                    // The GS Z is z / w, the scale of the scene's meshes and skins. The microcode's FTOI4 on Z (0xae0 ..
+                    // 0xaf8) suggests 16 z / w, but the console's GS dumps give Z x w ~1.2e6 (1.68e6 in the other shot)
+                    // for the glows and the scene alike (TTA's issue #3): 16 z / w hazed every scene.
+                    const float q = 1.0f / cw, sx = cx * q, sy = cy * q, sz = cz * q;
+                    if (sz < 0.0f || sz > 16777215.0f)
+                        continue;
+                    const float size = std::min(std::max(birthSize + c(30, 2) * age, 0.0f), c(30, 1)) * focal * q;
+                    const float cs = std::cos(angle) * size, sn = std::sin(angle) * size;
+                    const float ax = cs, ay = sn * aspect, bx = -sn, by = cs * aspect;
+                    // The texture atlas: a frame from the age, jittered per particle by VU1's random seeded from the position.
+                    uint32_t bits = 0;
+                    const float px = f(0);
+                    std::memcpy(&bits, &px, 4);
+                    const float random = 1.0f + static_cast<float>(bits & 0x7fffffu) / 8388608.0f;
+                    // The microcode rounds by adding and taking away 1.5 x 2^23 (0x0f2 .. 0x0f5, 0x0fe .. 0x108). VU1 rounds every
+                    // result toward zero, so that gives floor, not the nearest: rounded to the nearest, each row of frames
+                    // started halfway through its third and played 3, 4, 1, 2, the swirl in the Scenes menu's palantir
+                    // jumping back once a row and its frames' bright bands flashing across the ball (TTA's issue #25).
+                    const float jitter = std::floor(random * 2048.0f) - random * 2048.0f;
+                    const float atlasAge = age - jitter * c(24, 3);
+                    float u0 = 0.0f, v0 = 0.0f;
+                    for (int k = 0; k < 2; ++k)
+                    {
+                        const float x = c(31, k) * atlasAge, frac = std::floor(x) - x;
+                        (k ? v0 : u0) = std::floor(-c(32, k) * frac) * c(32, 2 + k);
+                    }
+                    float du = c(32, 2);
+                    const float dv = c(32, 3);
+                    if (tint & 0x8000u)
+                    {
+                        u0 = -u0;
+                        du = -du;
+                    }
+                    // Colour: (birth + rate x age) x the tint, alpha by its own rate and cap; clamped.
+                    uint32_t rgba = 0;
+                    for (int k = 0; k < 4; ++k)
+                    {
+                        float v;
+                        if (k < 3)
+                            v = (c(28, k) + c(25, k) * age) * static_cast<float>(((tint >> (k * 5)) & 31u) << 3) / 128.0f;
+                        else
+                            v = std::min(c(28, 3) + alphaRate * age, c(31, 3) + c(31, 2) * age);
+                        v = std::min(std::max(v, c(26, k)), k == 3 ? c(27, 3) : c(27, k));
+                        rgba |= static_cast<uint32_t>(std::clamp(v, 0.0f, 255.0f)) << (k * 8);
+                    }
+                    // The quad: the anchor (c29.xy) at the particle, corners P + a (2i - anchor x) + b (2j - anchor y).
+                    bozo::render::Vertex corner[4];
+                    bool inside = true;
+                    for (int j = 0; j < 2; ++j)
+                        for (int i = 0; i < 2; ++i)
+                        {
+                            const float ka = 2.0f * static_cast<float>(i) - c(29, 0), kb = 2.0f * static_cast<float>(j) - c(29, 1);
+                            bozo::render::Vertex &v = corner[j * 2 + i];
+                            v.x = sx + ax * ka + bx * kb;
+                            v.y = sy + ay * ka + by * kb;
+                            v.z = sz;
+                            v.u = u0 + du * static_cast<float>(i);
+                            v.v = v0 + dv * static_cast<float>(j);
+                            v.q = q;
+                            v.rgba = rgba;
+                            // Corners past the GS's coordinate range are skipped.
+                            constexpr float guard = 2048.0f;
+                            inside = inside && std::fabs(v.x - 2048.0f) <= guard && std::fabs(v.y - 2048.0f) <= guard;
+                        }
+                    if (!inside)
+                        continue;
+                    triangles.insert(triangles.end(), {corner[0], corner[1], corner[2], corner[1], corner[3], corner[2]});
+                    // The birth data tells a slot's new particle from the one that died in it: matched to it, the frames
+                    // between the game's drew it on its way from the old one's place (TTA's issue #59).
+                    uint64_t particle = (static_cast<uint64_t>(s) << 32) ^ (ringBlock << 4) ^ static_cast<uint64_t>(i);
+                    const auto mix = [&](uint32_t word)
+                    {
+                        particle = (particle ^ word) * 0x9e3779b97f4a7c15ull;
+                        particle ^= particle >> 29;
+                    };
+                    mix(read32(rdram, block + 0x4c + static_cast<uint32_t>(i) * 4u));
+                    for (uint32_t o = 0; o < 32u; o += 4u)
+                        mix(read32(rdram, p + o));
+                    particle &= ~3ull;
+                    ids.insert(ids.end(), {particle | 1u, particle | 2u});
+                }
+            }
+            if (triangles.empty())
+                return;
+            bozo::render::Material material;
+            material.useQ = true;
+            material.textured = texture != nullptr;
+            if (texture)
+                material.tex0 = texture->key;
+            material.textureAlpha = ((tex0 >> 34) & 1u) != 0;
+            material.textureFunction = static_cast<bozo::render::Material::TextureFunction>((tex0 >> 35) & 3u);
+            gsBlend(material, alpha);
+            material.depthTest = ((test >> 17) & 3u) >= 2u;
+            material.depthWrite = false; // the particles never write Z on the console
+            if (test & 1u)
+            {
+                material.alphaTest = true;
+                material.alphaFunc = static_cast<bozo::render::Material::AlphaFunc>((test >> 1) & 7u);
+                material.alphaRef = static_cast<uint8_t>((test >> 4) & 0xffu);
+            }
+            static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            queueDraw(material, identity, triangles.data(), static_cast<uint32_t>(triangles.size()), texture);
+            // Frames between the game's: each particle's two triangles tracked (drawTracked moves their corners).
+            if (ids.size() * 3 == triangles.size())
+                drawQueue().lastEntry().ids = ids;
+        }
+
+        // 0x1491e0: the particles' render.
+        void glowRender(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t ra = ctx->r[31].uw[0], s = read32(rdram, ctx->r[4].uw[0] + 4);
+            const uint32_t half = 1u - (rdram[(s + 0xaa) & kMask] & 1u); // the half that was filled last
+            func_0x1491e0(rdram, ctx, rt);
+            ctx->pc = ra;
+            if (!(read16(rdram, s + 0xde) & 0x2000u)) // its texture is not there yet
+                drawGlow(rdram, s, half);
+        }
+
         // ---- The overrides -----------------------------------------------------------------------------------------------
         // A static node's render, instance = node + 0x24. The game's own first: it sets the draw state (types 4 and 5: the
         // blending, the animation's time and weights) and builds a packet nobody sends.
@@ -1860,6 +2062,7 @@ namespace rotk
         registry.registerFunction(0x149ca0, staticRender<func_0x149ca0>); // 4
         registry.registerFunction(0x14aab0, staticRender<func_0x14aab0>); // 5
         registry.registerFunction(0x149410, staticRender<func_0x149410>); // 8
+        registry.registerFunction(0x1491e0, glowRender);
         registry.registerFunction(0x17c960, skinRender);
         registry.registerFunction(0x184520, shadowRender);
         registry.registerFunction(0x202660, shadowLayer);

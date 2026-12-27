@@ -28,6 +28,12 @@ namespace rotk
         std::memcpy(&v, rdram + (address & kMask), 4);
         return v;
     }
+    inline uint16_t read16(const uint8_t *rdram, uint32_t address)
+    {
+        uint16_t v;
+        std::memcpy(&v, rdram + (address & kMask), 2);
+        return v;
+    }
     // A tracing or debugging switch from the environment, null without one.
     inline const char *env(const char *name) { return std::getenv(name); }
     inline void ret(R5900Context *ctx) { ctx->pc = ctx->r[31].uw[0]; }
@@ -41,6 +47,8 @@ namespace rotk
     // The converted picture of the texture the game placed at a TEX0's address; null when nothing is there. solid: no texel
     // of it is cut out (alpha below 0x80).
     std::shared_ptr<const bozo::render::Texture> placedTexture(uint64_t tex0, bool *solid = nullptr);
+    // The converted picture of a texture group's record (both as the game has them in memory).
+    std::shared_ptr<const bozo::render::Texture> recordTexture(const uint8_t *rdram, uint32_t group, uint32_t record);
     void installThreeD(bozo::port::Registry &registry); // rotk_3d.cpp
     void threeDState(bozo::state::Archive &archive);
     void flushDraws();                                  // the frame's queued 3D draws, to the renderer in the game's order
