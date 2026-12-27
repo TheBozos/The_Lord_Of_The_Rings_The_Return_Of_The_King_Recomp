@@ -1868,7 +1868,7 @@ namespace rotk
         // birth, C the alpha's rate; +0xd0 16 x {position xyz + angle w, velocity xyz + spin w}; +0x2d4 16 tints, RGBA5551
         // (0x10 is 1.0; the top bit mirrors the texture across U).
         // The constants: +0x10 gravity g (w: the atlas jitter), +0x20 the colour's rate, +0x30 / +0x40 the colour's floor /
-        // ceiling, +0x50 the colour at birth, +0x60 (anchor x y, the spin's age cap, its damping), +0x70 (drag, size cap,
+        // ceiling, +0x50 the colour at birth, +0x60 (-, -, the spin's age cap, its damping), +0x70 (drag, size cap,
         // growth, the velocity's reach), +0x80 (atlas rate x y, the alpha cap's rate, the alpha cap), +0x90 (atlas count x y,
         // a frame's width and height).
         // Per particle (A the age): position + d (1 - 1 / (1 + drag A)^4) + g A, d = (velocity - g) x reach; angle + spin
@@ -1982,13 +1982,14 @@ namespace rotk
                         v = std::min(std::max(v, c(26, k)), k == 3 ? c(27, 3) : c(27, k));
                         rgba |= static_cast<uint32_t>(std::clamp(v, 0.0f, 255.0f)) << (k * 8);
                     }
-                    // The quad: the anchor (c29.xy) at the particle, corners P + a (2i - anchor x) + b (2j - anchor y).
+                    // The quad: corners P +- a +- b, centred (the program at 0x16d9f8 in the ELF file: SUB / ADD at its 0x7d ..
+                    // 0x85). TTA's has an anchor in c29.xy; this game's program never reads c29.x.
                     bozo::render::Vertex corner[4];
                     bool inside = true;
                     for (int j = 0; j < 2; ++j)
                         for (int i = 0; i < 2; ++i)
                         {
-                            const float ka = 2.0f * static_cast<float>(i) - c(29, 0), kb = 2.0f * static_cast<float>(j) - c(29, 1);
+                            const float ka = 2.0f * static_cast<float>(i) - 1.0f, kb = 2.0f * static_cast<float>(j) - 1.0f;
                             bozo::render::Vertex &v = corner[j * 2 + i];
                             v.x = sx + ax * ka + bx * kb;
                             v.y = sy + ay * ka + by * kb;
