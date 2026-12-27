@@ -164,6 +164,9 @@ int main(int argc, char **argv)
         // The Video tab's shapes (rotk_wide.cpp).
         rotk::wideHooks.aspect = [] { return bozo::app::video::widescreenAspect(bozo::app::video::shared().applied); };
         rotk::wideHooks.hud16x9 = [] { return bozo::app::video::shared().applied.widescreenHud16x9; };
+        // The same settings in the game's own Options screen (rotk_menu.cpp), and the cheats kept between runs.
+        rotk::menuHooks = {bozo::app::video::shared, bozo::app::video::post};
+        rotk::loadCheats((bozo::app::userDirectory() / "cheats.ini").string());
         // A played game keeps its memory cards on disk; tests use fresh cards in memory unless given --card-dir.
         if (options.cardDir.empty())
             if (char *pref = SDL_GetPrefPath("TheBozos", "The Return of the King"))
@@ -178,6 +181,11 @@ int main(int argc, char **argv)
         SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
         windowOptions.hidden = true;
         windowOptions.captureScene = true;
+        // The Options screen's Video page in a test: settings of the test's own, applied to nothing but the picture's shape.
+        static bozo::app::video::Shared tested{{.width = 1280, .height = 720}, {{960, 720}, {1280, 720}, {1920, 1080}}, {1920, 1080}, 60, true};
+        rotk::menuHooks = {[] { return tested; }, [](const bozo::app::video::Settings &s, bool) { tested.applied = s; }};
+        rotk::wideHooks.aspect = [] { return bozo::app::video::widescreenAspect(tested.applied); };
+        rotk::wideHooks.hud16x9 = [] { return tested.applied.widescreenHud16x9; };
     }
 #endif
     options.gameTag = "SLUS-20770";

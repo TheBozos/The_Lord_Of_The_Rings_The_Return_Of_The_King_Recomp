@@ -128,6 +128,8 @@ namespace rotk
         installTwoD(registry);
         installThreeD(registry);
         installWide(registry);
+        installCheats(registry);
+        installMenu(registry);
         registry.registerFunction(0x208f20, movieSkipRule);
         registry.registerFunction(0x154b10, findGameOption);
         registry.registerFunction(0x1f7400, nameLevel);

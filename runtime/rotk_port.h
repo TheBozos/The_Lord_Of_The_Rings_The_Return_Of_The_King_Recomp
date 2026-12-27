@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 
+#include "bozo/app/video_settings.h"
 #include "bozo/port.h"
 #include "bozo/render/renderer.h"
 #include "bozo/state.h"
@@ -74,6 +75,46 @@ namespace rotk
     void layoutTwoD();                   // where the frame's 2D goes (rotk_2d.cpp), before the 3D is flushed
     void flushTwoD();                    // the frame's 2D, drawn there
     float hudShiftAt(float x, float y);  // how far the HUD element at a point of the 4:3 screen moves (after the squeeze)
+    // ---- Cheats (rotk_cheats.cpp): any thread sets them, the game's applies them ----
+    enum Cheat
+    {
+        InfiniteHealth,
+        InfiniteMissiles,
+        PerfectAttacks,
+        Experience, // times 1, 2, 5 or 10
+        UnlockAll,
+        kCheats
+    };
+    constexpr int kExperience[] = {1, 2, 5, 10};
+    const char *cheatName(Cheat c);
+    int cheat(Cheat c);
+    void setCheat(Cheat c, int value);        // saved at once, when there is a file
+    void loadCheats(const std::string &file); // the player's cheats.ini
+    void applyCheats(uint8_t *rdram);         // once a frame, on the game's thread
+    void installCheats(bozo::port::Registry &registry);
+    // ---- The port's rows in the game's Options screen (rotk_menu.cpp) ----
+    struct MenuHooks // the window's settings, when there is a window
+    {
+        bozo::app::video::Shared (*shared)() = nullptr;
+        void (*post)(const bozo::app::video::Settings &, bool save) = nullptr;
+    };
+    extern MenuHooks menuHooks;
+    void installMenu(bozo::port::Registry &registry);
+    void drawMenu(uint8_t *rdram);            // once a frame, over the game's 2D
+    enum class Font
+    {
+        Title, // the menus' headings
+        Text   // their values and the pause menu's list
+    };
+    // The game's fonts and pictures for the port's pages, in the game's 512 x 448 screen (rotk_2d.cpp). `scale`: 1 is the
+    // font's own size. align: -1 from x, 0 around it, 1 up to it. False when the game has not loaded that font.
+    bool drawText(const uint8_t *rdram, Font font, const std::string &text, float x, float y, float scale, uint32_t rgba, int align = -1);
+    void drawRectangle(float x0, float y0, float x1, float y1, uint32_t rgba);
+    // The game's Options screen while one of the port's rows is chosen: its own chosen row (at y) drawn as the others, its
+    // pointer moved down by `by`. 0: as the game draws it.
+    void moveOptionsPointer(float y, float by);
+    void drawOptionsPointer(float y); // the pointer again, on a page of the port's
+
     // An override's call of the game's own function (as TTA's callGame): on a copy of the context, which the engine never
     // stops (docs/specs/kernel.md 3b). On the thread's own, a vblank due inside would leave the function at that point, and
     // the override's return would drop the rest of it. A function that waits on another thread can't be called so: reported.

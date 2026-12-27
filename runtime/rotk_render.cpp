@@ -296,6 +296,7 @@ namespace rotk
             const bool shown = rdram[kDisplayOff] == 0;
             if (shown)
             {
+                drawMenu(rdram);
                 layoutTwoD();
                 flushDraws(); // the frame's 3D (rotk_3d.cpp) before it is published
                 flushTwoD();
@@ -328,6 +329,7 @@ namespace rotk
                 r.endFrame();
                 g_frameOpen = false;
                 beginWideFrame(rdram);
+                applyCheats(rdram);
                 const uint16_t v = (bozo::port::vblankCount(rt) & 1u) == 0 ? 1 : 0;
                 std::memcpy(rdram + kField, &v, 2);
                 beginFrame();

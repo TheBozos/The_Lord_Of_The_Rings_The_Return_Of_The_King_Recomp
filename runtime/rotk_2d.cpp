@@ -337,6 +337,20 @@ namespace rotk
             return read32(rdram, read32(rdram, kContext)) + (mode == 2 ? 0x60 : 0x2e0);
         }
 
+        // The Options screen's pointer, as the game last drew it, and what the port's rows change (moveOptionsPointer).
+        struct Pointer
+        {
+            Material material;
+            std::shared_ptr<const Texture> picture;
+            float x0 = 0, x1 = 0, height = 0;
+        } g_pointer;
+        float g_chosenY = 0, g_pointerBy = 0;
+        bool optionsScreen(const uint8_t *rdram)
+        {
+            const uint32_t state = read32(rdram, kGp - 0x3074);
+            return state == 5 || state == 0x1770;
+        }
+
         void drawPrimitive(const uint8_t *rdram, uint32_t ra, uint32_t type, uint32_t xyz, uint32_t rgba, uint32_t st, uint32_t n,
                            uint32_t p, const float m[16])
         {
@@ -425,6 +439,14 @@ namespace rotk
                 material.tex0 = picture->key;
                 material.textureAlpha = ((tex0 >> 34) & 1u) != 0;
                 material.textureFunction = static_cast<Material::TextureFunction>((tex0 >> 35) & 3u);
+            }
+
+            // The pointer: the one picture at the Options screen's left edge, beside its rows.
+            if (picture && type == 6 && n == 2 && points[0].x < 1800.0f && points[1].x < 1850.0f && optionsScreen(rdram))
+            {
+                g_pointer = {material, picture, points[0].x, points[1].x, points[1].y - points[0].y};
+                points[0].y += g_pointerBy;
+                points[1].y += g_pointerBy;
             }
 
             std::vector<Vertex> triangles;
@@ -612,6 +634,11 @@ namespace rotk
             }
             if (triangles.empty())
                 return;
+            // The chosen row's heading as the others', while one of the port's rows is the chosen one.
+            if (g_pointerBy != 0.0f && triangles.back().x < 2000.0f && std::fabs(triangles.back().y - g_chosenY) < 24.0f && optionsScreen(rdram))
+                for (Vertex &v : triangles)
+                    if ((v.rgba & 0xffffffu) != 0)
+                        v.rgba = (v.rgba & 0xff000000u) | 0x727272u;
             Material material;
             material.depthTest = false;
             material.depthWrite = false;
@@ -678,6 +705,129 @@ namespace rotk
                 }
                 groups.push_back(box);
             }
+    }
+
+    namespace
+    {
+        // Drawn by the port: with the game's own 2D, in every shape of picture.
+        void drawOwn(const Material &material, std::vector<Vertex> triangles, const std::shared_ptr<const Texture> &picture)
+        {
+            if (!widescreen())
+                return Renderer::instance().drawOverlay(material, triangles.data(), static_cast<uint32_t>(triangles.size()), picture);
+            HeldDraw d{material, std::move(triangles), picture, {1e9f, 1e9f}, {-1e9f, -1e9f}, false, 0};
+            for (const Vertex &v : d.triangles)
+            {
+                d.lo[0] = std::min(d.lo[0], v.x), d.hi[0] = std::max(d.hi[0], v.x);
+                d.lo[1] = std::min(d.lo[1], v.y), d.hi[1] = std::max(d.hi[1], v.y);
+            }
+            g_held.push_back(std::move(d));
+        }
+        Material overlayMaterial()
+        {
+            Material m;
+            m.depthTest = false;
+            m.depthWrite = false;
+            m.blend = Material::Blend::Alpha;
+            return m;
+        }
+        Vertex corner(float x, float y, float u, float v, uint32_t rgba)
+        {
+            Vertex p{};
+            p.x = 1792.0f + x;
+            p.y = 1824.0f + y;
+            p.u = u;
+            p.v = v;
+            p.q = 1.0f;
+            p.rgba = rgba;
+            return p;
+        }
+        // A font's glyph for a character: *(font + 0x10 + 4 x code) -> floats, in screens (512 x 448): +0 width, +4 height,
+        // +0x18 advance, +0x1c, +0x20 its place; +8 and +0x14 its corners in the sheet (u16 pairs, 1/16 texel) (0x1350b0).
+        uint32_t glyphOf(const uint8_t *rdram, uint32_t font, char c) { return read32(rdram, font + 0x10 + 4u * static_cast<uint8_t>(c)); }
+        // The fonts loaded are *(gp-0x7ed4) + 0xc + 4i; the headings' has capitals only: both cases are as high.
+        uint32_t findFont(const uint8_t *rdram, Font which)
+        {
+            const uint32_t manager = read32(rdram, kGp - 0x7ed4);
+            for (uint32_t i = 0; manager && i < 6; ++i)
+            {
+                const uint32_t font = read32(rdram, manager + 0xc + i * 4) & kMask;
+                if (!font || !g_sheets.count(font))
+                    continue;
+                const uint32_t upper = glyphOf(rdram, font, 'A'), lower = glyphOf(rdram, font, 'a');
+                if (upper && lower && (readFloat(rdram, upper + 4) == readFloat(rdram, lower + 4)) == (which == Font::Title))
+                    return font;
+            }
+            return 0;
+        }
+    }
+
+    bool drawText(const uint8_t *rdram, Font which, const std::string &text, float x, float y, float scale, uint32_t rgba, int align)
+    {
+        const uint32_t font = findFont(rdram, which);
+        const auto picture = font ? sheetTexture(rdram, font) : nullptr;
+        if (!picture)
+            return false;
+        const float sx = 512.0f * scale, sy = 448.0f * scale;
+        const float su = 1.0f / (16.0f * static_cast<float>(picture->width)), sv = 1.0f / (16.0f * static_cast<float>(picture->height));
+        const auto advance = [&](char c) { const uint32_t g = glyphOf(rdram, font, c); return g ? readFloat(rdram, g + 0x18) * sx : 0.0f; };
+        if (align >= 0)
+        {
+            float width = 0.0f;
+            for (char c : text)
+                width += advance(c);
+            x -= align > 0 ? width : 0.5f * width;
+        }
+        std::vector<Vertex> triangles;
+        for (const bool shadow : {true, false})
+        {
+            float at = x + (shadow ? 1.5f : 0.0f);
+            const float top = y + (shadow ? 1.5f : 0.0f);
+            const uint32_t colour = shadow ? rgba & 0xff000000u : rgba;
+            for (char c : text)
+            {
+                if (const uint32_t g = glyphOf(rdram, font, c); g && c != ' ')
+                {
+                    const uint32_t uv0 = read32(rdram, g + 8), uv1 = read32(rdram, g + 0x14);
+                    const float left = at + readFloat(rdram, g + 0x1c) * sx, up = top + readFloat(rdram, g + 0x20) * sy;
+                    addSprite(triangles, corner(left, up, static_cast<float>(uv0 & 0x3fffu) * su, static_cast<float>(uv0 >> 16) * sv, colour),
+                              corner(left + readFloat(rdram, g) * sx, up + readFloat(rdram, g + 4) * sy,
+                                     static_cast<float>(uv1 & 0x3fffu) * su, static_cast<float>(uv1 >> 16) * sv, colour));
+                }
+                at += advance(c);
+            }
+        }
+        if (triangles.empty())
+            return true;
+        Material material = overlayMaterial();
+        material.textured = true;
+        material.textureAlpha = true;
+        material.textureFunction = Material::TextureFunction::Modulate;
+        material.tex0 = picture->key;
+        drawOwn(material, std::move(triangles), picture);
+        return true;
+    }
+
+    void drawRectangle(float x0, float y0, float x1, float y1, uint32_t rgba)
+    {
+        std::vector<Vertex> triangles;
+        addSprite(triangles, corner(x0, y0, 0, 0, rgba), corner(x1, y1, 0, 0, rgba));
+        drawOwn(overlayMaterial(), std::move(triangles), nullptr);
+    }
+
+    void moveOptionsPointer(float y, float by)
+    {
+        g_chosenY = 1824.0f + y;
+        g_pointerBy = by;
+    }
+
+    void drawOptionsPointer(float y)
+    {
+        if (!g_pointer.picture)
+            return;
+        std::vector<Vertex> triangles;
+        const uint32_t white = 0x7f7f7f7fu;
+        addSprite(triangles, corner(g_pointer.x0 - 1792.0f, y, 0, 0, white), corner(g_pointer.x1 - 1792.0f, y + g_pointer.height, 1, 1, white));
+        drawOwn(g_pointer.material, std::move(triangles), g_pointer.picture);
     }
 
     float hudShiftAt(float x, float y)
