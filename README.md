@@ -119,7 +119,7 @@ scripts/build_runtime.sh                           # builds rotk-headless and ro
 scripts/run.sh --frames 600                        # the headless runner
 ```
 
-On Linux, the same with GCC, CMake, Ninja, pkg-config and the development files of FFmpeg, X11 or Wayland, OpenGL and your
+On Linux, the same with GCC, CMake, Ninja, pkg-config, bsdtar (libarchive-tools) and the development files of FFmpeg, X11 or Wayland, OpenGL and your
 sound system, and `ROTK_SYSTEM_FFMPEG=1 scripts/build_runtime.sh`.
 
 See [docs/RECOMP_NOTES.md](docs/RECOMP_NOTES.md) for how the port is made and what each stage found.
