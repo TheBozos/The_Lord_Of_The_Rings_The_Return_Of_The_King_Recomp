@@ -817,8 +817,9 @@ namespace rotk
                         if (!front || !((e0 >= 0 && e1 >= 0 && e2 >= 0) || (e0 <= 0 && e1 <= 0 && e2 <= 0)))
                             continue;
                         const auto &m = d.material;
-                        std::printf("[rotk:3d] pick: draw %zu %s blend %d gs %d alpha test %d/%d/%d z test %d write %d texture %ux%u %016llx",
-                                    i, d.skin ? "skin" : d.batch ? "mesh" : "strip", static_cast<int>(m.blend), m.gsBlend, m.alphaTest,
+                        std::printf("[rotk:3d] pick: draw %zu %s blend %d gs %d (%d%d%d%d fix %d) function %d alpha %d, alpha test %d/%d/%d z test %d write %d texture %ux%u %016llx",
+                                    i, d.skin ? "skin" : d.batch ? "mesh" : "strip", static_cast<int>(m.blend), m.gsBlend, m.blendA,
+                                    m.blendB, m.blendC, m.blendD, m.blendFix, static_cast<int>(m.textureFunction), m.textureAlpha, m.alphaTest,
                                     static_cast<int>(m.alphaFunc), m.alphaRef, m.depthTest, m.depthWrite, d.texture ? d.texture->width : 0,
                                     d.texture ? d.texture->height : 0, d.texture ? (unsigned long long)d.texture->key : 0ull);
                         for (int k = 0; k < 3; ++k)

@@ -71,7 +71,7 @@ namespace rotk
         // ---- Still pictures ----------------------------------------------------------------------------------------
         // The front end's backgrounds: 512 x 448 ".ipu" pictures in memory. The one shown is *(*(gp+0xa54)) = {address,
         // bytes}; 0x2734f0, called by the frame end after each swap, decodes it on the IPU into the frame buffer about
-        // to be drawn (0x143f50: one image transfer per macroblock). Natively it is that frame's backdrop.
+        // to be drawn (0x143f50: one image transfer per macroblock). Natively it is that frame's first draw.
         std::shared_ptr<const bozo::render::Texture> g_still;
         uint32_t g_stillAddress = 0, g_stillBytes = 0;
         uint64_t g_stillHash = 0;
@@ -91,11 +91,40 @@ namespace rotk
             return h;
         }
 
-        void showStill(uint8_t *rdram, R5900Context *ctx, Runtime *)
+        bool g_frameOpen = false;
+
+        // The still as the frame's first draw, as the console decodes it into the frame buffer: as the renderer's backdrop,
+        // behind the frame, the additive draws over it (the level-up flash) hid it in black squares.
+        void drawStill()
+        {
+            if (!g_still || !g_frameOpen || g_movieIdle < 8) // a movie's picture is the backdrop
+                return;
+            bozo::render::Material material;
+            material.blend = bozo::render::Material::Blend::Opaque;
+            material.depthTest = false;
+            material.depthWrite = false;
+            material.tex0 = g_still->key;
+            material.textureAlpha = false;
+            material.textureFunction = bozo::render::Material::TextureFunction::Decal;
+            material.clampU = material.clampV = true;
+            static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            bozo::render::Vertex corner[4];
+            for (int i = 0; i < 4; ++i)
+            {
+                corner[i].x = 1792.0f + 512.0f * static_cast<float>(i & 1);
+                corner[i].y = 1824.0f + 448.0f * static_cast<float>(i >> 1);
+                corner[i].u = static_cast<float>(i & 1);
+                corner[i].v = static_cast<float>(i >> 1);
+                corner[i].rgba = 0x80808080u;
+            }
+            const bozo::render::Vertex quad[6] = {corner[0], corner[1], corner[2], corner[1], corner[3], corner[2]};
+            bozo::render::Renderer::instance().draw(material, identity, quad, 6u, g_still);
+        }
+
+        void updateStill(const uint8_t *rdram)
         {
             const uint32_t request = read32(rdram, kGp + 0xa54);
             const uint32_t at = read32(rdram, request) & kMask, bytes = read32(rdram, request + 4);
-            ret(ctx);
             if (!at)
             {
                 g_still = nullptr;
@@ -140,7 +169,13 @@ namespace rotk
             g_still = std::move(t);
         }
 
-        bool g_frameOpen = false;
+        void showStill(uint8_t *rdram, R5900Context *ctx, Runtime *)
+        {
+            updateStill(rdram);
+            drawStill();
+            ret(ctx);
+        }
+
 
         void beginFrame()
         {
@@ -173,8 +208,6 @@ namespace rotk
                 g_movieShown = version;
                 if (picture && g_movieIdle < 8)
                     r.setBackdrop(picture, screen(), 2048.0f - 256.0f, 2048.0f - 224.0f, 512.0f, 448.0f);
-                else if (g_still)
-                    r.setBackdrop(g_still, screen(), 2048.0f - 256.0f, 2048.0f - 224.0f, 512.0f, 448.0f);
                 else
                     r.clearBackdrop();
                 if (trace())
