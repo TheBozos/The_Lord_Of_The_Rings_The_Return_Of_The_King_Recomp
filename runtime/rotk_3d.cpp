@@ -1284,12 +1284,16 @@ namespace rotk
             if (shadowPass)
             {
                 static const std::array<float, 16> identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+                static std::vector<std::array<float, 3>> posed;
                 for (const Batch &batch : n->batches)
                 {
-                    if (!(batch.prim & 0x8000u) || (batch.section < 128 && !(visible[batch.section / 32] & (1u << (batch.section % 32)))))
+                    // The visible sections are the shadow's own here: a low-detail body (378 vertices, the same in most
+                    // characters) that the skin's own render never shows, drawn as strips like the rest.
+                    if (batch.section < 128 && !(visible[batch.section / 32] & (1u << (batch.section % 32))))
                         continue;
                     std::memcpy(g_shadowScreen, screen, sizeof(g_shadowScreen));
-                    for (size_t v = 0, whole = batch.vertices.size() / 3 * 3; v < whole; ++v)
+                    posed.clear();
+                    for (size_t v = 0; v < batch.vertices.size(); ++v)
                     {
                         float p[3] = {};
                         const float in[3] = {batch.vertices[v].x, batch.vertices[v].y, batch.vertices[v].z};
@@ -1305,8 +1309,12 @@ namespace rotk
                         }
                         std::array<float, 3> out;
                         transformPoint(w, p, 1.0f, out.data());
-                        g_shadowWorld.push_back(out);
+                        posed.push_back(out);
                     }
+                    const uint32_t type = batch.prim & 7u;
+                    for (size_t v = 2; v < posed.size(); ++v)
+                        if (type == 3u ? v % 3 == 2 : !batch.adc[v])
+                            g_shadowWorld.insert(g_shadowWorld.end(), {posed[v - 2], posed[v - 1], posed[v]});
                 }
                 return;
             }
