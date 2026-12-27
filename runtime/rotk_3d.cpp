@@ -777,12 +777,65 @@ namespace rotk
             }
             SkinInputs &skinInputs(size_t i) { return m_skins[i]; }
 
+            // ROTK_PICK=x,y,frame (x and y 0..1 of the picture): prints every triangle over that point in that frame, in
+            // drawing order, with its material: the answer to "what is this on the screen".
+            void pick()
+            {
+                static const std::array<double, 3> at = []
+                {
+                    std::array<double, 3> a{-1, -1, -1};
+                    if (const char *e = env("ROTK_PICK"))
+                        std::sscanf(e, "%lf,%lf,%lf", &a[0], &a[1], &a[2]);
+                    return a;
+                }();
+                static uint32_t frames = 0;
+                if (at[2] < 0 || ++frames != static_cast<uint32_t>(at[2]))
+                    return;
+                const float px = 1792.0f + 512.0f * static_cast<float>(at[0]), py = 1824.0f + 448.0f * static_cast<float>(at[1]);
+                for (size_t i = 0; i < m_count; ++i)
+                {
+                    const Deferred &d = m_entries[i];
+                    const auto &v = d.copyFrom >= 0 ? m_entries[static_cast<size_t>(d.copyFrom)].vertices : d.vertices;
+                    for (size_t t = 0; t + 2 < v.size(); t += 3)
+                    {
+                        float s[3][3];
+                        bool front = true;
+                        for (int k = 0; k < 3; ++k)
+                        {
+                            const float p[4] = {v[t + k].x, v[t + k].y, v[t + k].z, 1.0f};
+                            float o[4] = {};
+                            for (int r = 0; r < 4; ++r)
+                                for (int c = 0; c < 4; ++c)
+                                    o[r] += d.matrix[4 * c + r] * p[c];
+                            front = front && o[3] > 0.0f;
+                            for (int r = 0; r < 3; ++r)
+                                s[k][r] = o[r] / o[3];
+                        }
+                        const auto edge = [&](int a, int b)
+                        { return (s[b][0] - s[a][0]) * (py - s[a][1]) - (s[b][1] - s[a][1]) * (px - s[a][0]); };
+                        const float e0 = edge(0, 1), e1 = edge(1, 2), e2 = edge(2, 0);
+                        if (!front || !((e0 >= 0 && e1 >= 0 && e2 >= 0) || (e0 <= 0 && e1 <= 0 && e2 <= 0)))
+                            continue;
+                        const auto &m = d.material;
+                        std::printf("[rotk:3d] pick: draw %zu %s blend %d gs %d alpha test %d/%d/%d z test %d write %d texture %ux%u %016llx",
+                                    i, d.skin ? "skin" : d.batch ? "mesh" : "strip", static_cast<int>(m.blend), m.gsBlend, m.alphaTest,
+                                    static_cast<int>(m.alphaFunc), m.alphaRef, m.depthTest, m.depthWrite, d.texture ? d.texture->width : 0,
+                                    d.texture ? d.texture->height : 0, d.texture ? (unsigned long long)d.texture->key : 0ull);
+                        for (int k = 0; k < 3; ++k)
+                            std::printf(" (%.0f %.0f %.0f st %.2f %.2f %08x)", s[k][0] - 1792.0f, s[k][1] - 1824.0f, s[k][2], v[t + k].u,
+                                        v[t + k].v, v[t + k].rgba);
+                        std::printf("\n");
+                    }
+                }
+            }
+
             void flush()
             {
                 if (m_count == 0)
                     return;
                 if (m_jobs > 0)
                     runJobs();
+                pick();
                 auto &renderer = bozo::render::Renderer::instance();
                 uint64_t lastKey = 0;
                 renderer.setKey(0);
@@ -943,7 +996,10 @@ namespace rotk
             {
                 const float a = p[c] * time;
                 const float f = a - static_cast<float>(static_cast<int32_t>(a)); // FTOI0 truncates
-                shift[c] = static_cast<float>(static_cast<int32_t>(f * p[2])) * p[3];
+                const float steps = static_cast<float>(static_cast<int32_t>(f * p[2]));
+                // A still surface has P = (0, 0, 0, +inf bits); the VU has no infinity, 0 times it is 0 (here a NaN: the
+                // third level's sky cards showed one texel).
+                shift[c] = steps != 0.0f ? steps * p[3] : 0.0f;
             }
         }
 
