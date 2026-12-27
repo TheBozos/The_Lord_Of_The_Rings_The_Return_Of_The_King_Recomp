@@ -58,7 +58,8 @@ See [docs/RECOMP_NOTES.md](docs/RECOMP_NOTES.md) for how the port is made and wh
 
 ## Credits
 
-Made by The Bozos (boubou666, Arzaroth) on [BozoEngine](https://github.com/TheBozos/BozoEngine). *The Lord of the Rings: The Return of the King* belongs to its
+Made by The Bozos (boubou666, Arzaroth) on [BozoEngine](https://github.com/TheBozos/BozoEngine), with
+code adapted from their port of *The Third Age*, which shares this game's engine and file formats. *The Lord of the Rings: The Return of the King* belongs to its
 publisher and developer; this project contains none of their files.
 
 ## License
