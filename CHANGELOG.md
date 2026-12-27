@@ -14,11 +14,12 @@ The first version. Built on your PC from your own copy of the North American dis
 - Video options, in the settings window (F2) and in the game's own Options screen: window or full screen, resolution, render scale, anti-aliasing, texture smoothing and a frame rate above the game's.
 - Widescreen: 16:9, 16:10, 21:9, 32:9 and 48:9. You see more of the scene at the sides, the HUD moves to the edges, and menus stay in the middle.
 - Cheats, off by default, in F2 and in the game's own Options screen: infinite health, infinite missiles, perfect attacks, more experience (x2, x5, x10), and all levels and characters unlocked.
-
 - Quit Game, in the main menu and in the pause menu: closes the game after a confirmation.
+- Windows and Linux.
 
 ### Not there
 - Online play. The menu's entry answers that no network adaptor is connected.
 
 ### Known
 - Every level loads and runs, but not every level has been played from start to end yet, and the sound has not been compared with a console's. Please report what you find.
+- The Linux version was tested in WSL (Ubuntu 26.04) only, without a graphics card or sound.

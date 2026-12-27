@@ -207,6 +207,19 @@ experience 360 and 7,200, missiles 27 and 30 after one shot; and for both player
 Menu music measured at RMS -19 dB without clicks. In play the mix is hot (RMS -9 dB, 1.6% of samples at the ceiling): EA's driver
 asks for those volumes itself (`ROTK_VOICE_TRACE`), so this is taken to be the console's mix. Not judged by ear.
 
+## Linux build (27 December 2026, WSL Ubuntu 26.04, GCC 15)
+
+- No source change was needed. `-DROTK_WINDOW=ON -DROTK_FFMPEG_ROOT=` (the system's FFmpeg, libavcodec 62), SDL3, Dear ImGui and
+  wyrmyon from `build/bozo/_deps`. Configured and built in WSL's memory disk (`/dev/shm`): on the Windows drive's mount the
+  configure alone was not done after 11 minutes, against 3.
+- Against the Windows build, headless, the 32 MB of RAM at the last frame are identical on six routes: boot (1,500 frames), levels
+  0 and 14 (2,000), a save state in level 0 (2,500), the co-op state (4,200), and Quit Game from the main menu, which stops both
+  at frame 1,301. Save states made on Windows load on Linux.
+- The window build, hidden, in lockstep (`ROTK_DETERMINISTIC=1`): 7 pictures (opening film, a level's film, levels 0 and 14)
+  differ by 0.0 to 0.9 of 255 on average. NVIDIA on Windows, Mesa's llvmpipe on Linux.
+- Not checked: a Linux desktop, a graphics card's driver there, sound, a gamepad. llvmpipe draws level 0 at about 10 pictures a
+  second, which says nothing of a card.
+
 ## For BozoEngine's maintainers (0.7.106)
 
 - A tail jump to an overridden function calls the original, not the override (seen at 0x1721a0's callers).
@@ -221,7 +234,7 @@ asks for those volumes itself (`ROTK_VOICE_TRACE`), so this is taken to be the c
 - 120 pictures a second with the game at 60.
 - Co-op: new game, one character each, both pads, both players' cheats.
 - The Options pages from the pause menu and the main menu. In the main menu the pointer is a glow, not a picture: it is moved
-  where the particles are drawn (`moveOptionsGlow`).
+  where the particles are drawn (`moveMenuGlow`).
 - Not checked: sound by ear; pictures against a console's.
 
 ## To look at

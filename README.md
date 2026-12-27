@@ -7,7 +7,7 @@
 **A native PC port of *The Lord of the Rings: The Return of the King* (NTSC-U, `SLUS-20770`), made by statically recompiling the game's PlayStation 2 code to C++. Windows first; Linux later.**<br>
 Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own toolchain: the game's EE code recompiled to C++, every library and kernel call it makes answered by native code. No PS2 hardware model at any level: no GS, VU, VIF/GIF, DMA, IOP or SPU2.
 
-![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20later)-1b8cff)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-1b8cff)
 ![Compiler](https://img.shields.io/badge/compiler-GCC%20%7C%20Clang-1b8cff)
 ![Based on](https://img.shields.io/badge/based%20on-BozoEngine-17a35b)
 ![Status](https://img.shields.io/badge/status-playable%20natively%20at%2060%20fps-17a35b)
@@ -23,11 +23,13 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 > |---|---|
 > | `SLUS_207.70` | `631e9d493094f78132704ef417b7a2115d2aaced` |
 
-## For players (Windows)
+## For players
 
-**There is no download yet.** The first package, 0.1.0, is made and tested here but not published; until then, see
-[Building](#building). When it is out, it will work like the other ports of The Bozos: unzip it, open **ROTK Launcher.exe**,
-select your own disc image, **Prepare the game** (once, on your PC, offline, with the bundled tools; about 10 GB free),
+**There is no download yet.** The first packages, 0.1.0 for Windows and Linux, are made and tested here but not published; until then, see
+[Building](#building). When it is out, it will work like the other ports of The Bozos: unzip it, open **ROTK Launcher.exe**
+(`rotk-launcher` on Linux),
+select your own disc image, **Prepare the game** (once, on your PC, offline, with the bundled tools, or on Linux with
+your distribution's compiler and FFmpeg: the README in the package lists what to install; about 10 GB free),
 then **Play**. The launcher is in English and French. [CHANGELOG.md](CHANGELOG.md) says what it holds.
 
 **What the port adds**, in the settings window (**F2**) and in the game's own **Options** screen, with the pad:
@@ -37,11 +39,10 @@ then **Play**. The launcher is in English and French. [CHANGELOG.md](CHANGELOG.m
   edges (or stays in the middle), and the menus stay in the middle.
 - **Cheats**, off by default: infinite health, infinite missiles, perfect attacks, more experience (x2, x5, x10), all levels
   and characters unlocked.
-
 - **Quit Game**, a row in the main menu and in the pause menu, asks first and closes the game.
 
 Also F5 / F7 to save and load a save state, F11 for full screen. Memory cards and settings are
-kept under `%APPDATA%`, outside the game's folder.
+kept under `%APPDATA%` (`~/.local/share` on Linux), outside the game's folder.
 
 ## Screenshots
 
@@ -99,7 +100,9 @@ All from this port, running natively in 16:9 unless noted.
 | Sound (EA's driver, compiled from the disc) | 🔧 plays; not yet judged by ear |
 | Compared picture by picture with a console | ⏳ |
 | Player's package (0.1.0): made, installed from the disc and played here; not published yet | 🔧 |
-| Linux build | ⏳ |
+| Quit Game, in the main menu and in the pause menu | ✅ |
+| Linux build (WSL Ubuntu 26.04, GCC 15): the game's memory identical to Windows' on six routes, its pictures within rounding | ✅ |
+| Linux on a real desktop, with a graphics card and sound | ⏳ |
 
 ✅ works · 🔧 in progress · ⏳ not done yet. Online play is out of scope: the menu's entry answers that no network adaptor is
 connected.
@@ -115,6 +118,9 @@ scripts/extract_iso.sh "/path/to/your/disc.iso"   # the disc's files into game/ 
 scripts/build_runtime.sh                           # builds rotk-headless and rotk
 scripts/run.sh --frames 600                        # the headless runner
 ```
+
+On Linux, the same with GCC, CMake, Ninja, pkg-config and the development files of FFmpeg, X11 or Wayland, OpenGL and your
+sound system, and `ROTK_SYSTEM_FFMPEG=1 scripts/build_runtime.sh`.
 
 See [docs/RECOMP_NOTES.md](docs/RECOMP_NOTES.md) for how the port is made and what each stage found.
 
