@@ -179,6 +179,59 @@ namespace rotk
             return ok;
         }
 
+        // Batches in a row with the same texture, state and section become one (the disc has one per VU1 buffer, some seventy
+        // vertices: a crowded battle was thousands of draws a frame). A strip's first two vertices draw nothing, so strips
+        // join as they are; a clamped axis (texture coordinates all in [0, 1]) is not joined to one that repeats.
+        void joinBatches(std::vector<Batch> &batches)
+        {
+            const auto inside = [](Batch &b)
+            {
+                b.insideU = b.insideV = true;
+                for (const auto &p : b.vertices)
+                {
+                    b.insideU = b.insideU && p.u >= 0.0f && p.u <= 1.0f;
+                    b.insideV = b.insideV && p.v >= 0.0f && p.v <= 1.0f;
+                }
+            };
+            const auto same = [](const Batch &a, const Batch &b)
+            {
+                if (a.texture != b.texture || (a.source == kNoTexture) != (b.source == kNoTexture) || a.prim != b.prim ||
+                    a.colourMode != b.colourMode || a.section != b.section || a.insideU != b.insideU || a.insideV != b.insideV ||
+                    a.registers.size() != b.registers.size() || a.normals.empty() != b.normals.empty())
+                    return false;
+                for (size_t r = 0; r < a.registers.size(); ++r)
+                    if (a.registers[r].first != b.registers[r].first ||
+                        (a.registers[r].first != 0xf2 && a.registers[r].second != b.registers[r].second)) // 0xf2: an offset
+                        return false;
+                return true;
+            };
+            const auto append = [](auto &to, const auto &from) { to.insert(to.end(), from.begin(), from.end()); };
+            std::vector<Batch> out;
+            for (Batch &b : batches)
+            {
+                const uint32_t type = b.prim & 7u;
+                if (type == 4u)
+                    for (size_t v = 0; v < std::min<size_t>(2, b.adc.size()); ++v)
+                        b.adc[v] = 1;
+                inside(b);
+                if (!out.empty() && (type == 4u || (type == 3u && out.back().vertices.size() % 3 == 0)) && same(out.back(), b))
+                {
+                    Batch &a = out.back();
+                    append(a.vertices, b.vertices);
+                    append(a.adc, b.adc);
+                    append(a.colours, b.colours);
+                    append(a.deltas, b.deltas);
+                    append(a.weightIndex, b.weightIndex);
+                    append(a.normals, b.normals);
+                    append(a.bones, b.bones);
+                    append(a.weights, b.weights);
+                }
+                else
+                    out.push_back(std::move(b));
+            }
+            batches = std::move(out);
+        }
+
         std::shared_ptr<const Mesh> loadMesh(uint32_t file)
         {
             char name[16];
@@ -218,6 +271,7 @@ namespace rotk
                         node.batches.push_back(std::move(batch));
                     }
                 }
+                joinBatches(node.batches);
                 mesh->byOffset.emplace(offset, std::move(node));
             }
             std::fclose(f);
@@ -470,6 +524,24 @@ namespace rotk
         // renderer (the 2D, the screen filters, the frame's end: rotk::flushDraws). Ready draws (vertices already built)
         // queue as they are. ROTK_DRAW_THREADS=<n> sets the workers (0: the jobs run on the game thread at the flush).
         void transformPoint(const float m[16], const float in[3], float w, float out[3]);
+
+        // A box wholly past one side of the picture, a fifth of it to spare (the camera moves on between the game's frames).
+        bool boxOffScreen(const float lo[3], const float hi[3], const float m[16])
+        {
+            bool left = true, right = true, above = true, below = true;
+            for (int i = 0; i < 8; ++i)
+            {
+                const float x = (i & 1) ? hi[0] : lo[0], y = (i & 2) ? hi[1] : lo[1], z = (i & 4) ? hi[2] : lo[2];
+                const float sx = m[0] * x + m[4] * y + m[8] * z + m[12], sy = m[1] * x + m[5] * y + m[9] * z + m[13],
+                            w = m[3] * x + m[7] * y + m[11] * z + m[15];
+                // As half planes, w as it is: right behind the camera too.
+                left = left && sx < 1692.0f * w;
+                right = right && sx > 2404.0f * w;
+                above = above && sy < 1734.0f * w;
+                below = below && sy > 2362.0f * w;
+            }
+            return left || right || above || below;
+        }
 
         struct Deferred
         {
@@ -1070,6 +1142,8 @@ namespace rotk
                     }
                     batch.boundsKnown = true;
                 }
+                if (boxOffScreen(batch.lo, batch.hi, matrix))
+                    continue;
                 const bool fogged = (batch.prim & 0x20u) != 0;
                 bozo::render::Material material;
                 material.depthTest = true;
@@ -1349,7 +1423,8 @@ namespace rotk
                 material.depthWrite = fade >= 0x80;
                 material.blend = fade < 0x80 ? bozo::render::Material::Blend::Alpha : bozo::render::Material::Blend::Opaque;
                 const uint64_t tex0 = tex0Of(rdram, payload, batch);
-                const std::shared_ptr<const bozo::render::Texture> texture = placedTexture(tex0);
+                bool solid = false;
+                const std::shared_ptr<const bozo::render::Texture> texture = placedTexture(tex0, &solid);
                 if (!texture)
                     missingTexture(rdram, *mesh, batch, tex0);
                 material.textured = texture != nullptr;
@@ -1397,6 +1472,8 @@ namespace rotk
                     material.alphaFunc = bozo::render::Material::AlphaFunc::GreaterEqual;
                     material.alphaRef = 0x80;
                     const long first = q.index(job(material, texture));
+                    if (solid) // no texel fails the test (the vertices' alpha is full)
+                        continue;
                     material.alphaFunc = bozo::render::Material::AlphaFunc::Less;
                     material.depthWrite = false;
                     Deferred &second = q.push(false);
