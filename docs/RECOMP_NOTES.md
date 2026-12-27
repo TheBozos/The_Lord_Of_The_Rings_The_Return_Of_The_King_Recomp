@@ -217,6 +217,10 @@ asks for those volumes itself (`ROTK_VOICE_TRACE`), so this is taken to be the c
   at frame 1,301. Save states made on Windows load on Linux.
 - The window build, hidden, in lockstep (`ROTK_DETERMINISTIC=1`): 7 pictures (opening film, a level's film, levels 0 and 14)
   differ by 0.0 to 0.9 of 255 on average. NVIDIA on Windows, Mesa's llvmpipe on Linux.
+- The package: `tools/make_release.py --linux` in WSL (the launcher is built there) makes `ROTK_Recomp-0.1.0-linux.tar.gz`, 16 MB.
+  Unpacked in a folder with a space in its name, `rotk_build.py` built the game from the disc in about 10 minutes (the work folder
+  in memory), and `game/play_rotk.sh` drew level 14 as the Windows build does (0.19 of 255) and closed through Quit Game. The
+  launcher, off screen (`SDL_VIDEO_DRIVER=offscreen`, `--selftest <iso> --screens`), knew the disc and showed its three tabs.
 - Not checked: a Linux desktop, a graphics card's driver there, sound, a gamepad. llvmpipe draws level 0 at about 10 pictures a
   second, which says nothing of a card.
 
