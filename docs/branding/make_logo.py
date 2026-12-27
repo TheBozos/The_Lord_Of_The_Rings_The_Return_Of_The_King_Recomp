@@ -94,7 +94,7 @@ def glow_shape(canvas, draw_fn, blur, strength=1.0):
     canvas.alpha_composite(g)
 
 
-def clown(canvas, cx, cy, r, fire=False, wings=False, ring=False, kabuto=False):
+def clown(canvas, cx, cy, r, fire=False, wings=False, ring=False, kabuto=False, crown=False):
     """The clown face, centred at (cx, cy), radius r (in canvas pixels). fire: flames for hair and no hat (Twisted Metal:
     Black's variant); wings: a winged helmet, no puffs and no hat (Valkyrie Profile 2's); ring: a dark rider's hood and a
     glowing gold ring above it, no puffs and no hat (The Third Age's)."""
@@ -119,6 +119,7 @@ def clown(canvas, cx, cy, r, fire=False, wings=False, ring=False, kabuto=False):
                 d.ellipse([x - rr * r, y - rr * r, x + rr * r, y + rr * r], fill=col + (255,))
     if not fire:
         glow_shape(canvas, puffs, r * 0.12, 0.8)
+    fire = fire or crown  # the puffs, but no cone hat
     # Head.
     def head(d):
         d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=INK + (255,))
@@ -129,6 +130,8 @@ def clown(canvas, cx, cy, r, fire=False, wings=False, ring=False, kabuto=False):
         hood_front(canvas, cx, cy, r)
     if kabuto:
         kabuto_front(canvas, cx, cy, r)
+    if crown:
+        plain_crown(canvas, cx, cy, r)
     d = ImageDraw.Draw(canvas)
     # Small cone hat in the accent violet, a pompom on top.
     hx, hy = cx, cy - r * 0.86
@@ -218,15 +221,15 @@ def icon(px):
 
 
 def wordmark(w, h, transparent, title='THE BOZOS', subtitle='PS2 RECOMPILATION  ·  BOUBOU666 & ARZAROTH', fire=False, title_size=0.33,
-             wings=False, ring=False, kabuto=False):
+             wings=False, ring=False, kabuto=False, crown=False):
     W, H = w * SS, h * SS
     img = Image.new('RGBA', (W, H), (0, 0, 0, 0)) if transparent else background(W, H).convert('RGBA')
     if not transparent:
         img.alpha_composite(towers(H * 0.55, W, H, H * 1.04, 16, seed=11, dim=0.55))
     cr = H * 0.25
-    helmet = fire or wings or ring or kabuto
+    helmet = fire or wings or ring or kabuto or crown
     clown(img, H * 0.62, H * (0.64 if kabuto else 0.62 if helmet else 0.58), cr * (0.86 if kabuto else 0.92 if helmet else 1.0),
-          fire=fire, wings=wings, ring=ring, kabuto=kabuto)
+          fire=fire, wings=wings, ring=ring, kabuto=kabuto, crown=crown)
     ox, oy = int(H * 1.1), int(H * 0.10)
     tw, th = int(W - ox), int(H * 0.55)
     # The title as large as title_size allows, smaller when it would not fit the space right of the clown.
@@ -523,17 +526,50 @@ def icon_oni(px):
     return bg.resize((px, px), Image.LANCZOS)
 
 
+# The Return of the King's: a plain five-pointed gold crown on the clown.
+GOLD = (255, 196, 72)
+GOLD_LIT = (255, 236, 168)
+GOLD_DARK = (196, 128, 34)
+
+
+def plain_crown(canvas, cx, cy, r):
+    top, band = cy - r * 0.80, cy - r * 0.52
+    pts = [(-0.80, 0), (-0.94, -0.62), (-0.55, -0.30), (-0.46, -0.84), (-0.2, -0.36), (0, -1.0), (0.2, -0.36), (0.46, -0.84),
+           (0.55, -0.30), (0.94, -0.62), (0.80, 0)]
+    def body(d):
+        d.polygon([(cx + x * r, top + y * r) for x, y in pts] + [(cx + r * 0.80, band), (cx - r * 0.80, band)], fill=GOLD + (255,))
+        for x, y in pts[1::2]:
+            if abs(x) != 0.55 and y < -0.5:
+                d.ellipse([cx + (x - 0.075) * r, top + (y - 0.075) * r, cx + (x + 0.075) * r, top + (y + 0.075) * r], fill=GOLD_LIT + (255,))
+    glow_shape(canvas, body, r * 0.12, 0.8)
+    d = ImageDraw.Draw(canvas)
+    d.rectangle([cx - r * 0.80, top + r * 0.02, cx + r * 0.80, band], fill=GOLD_DARK + (255,))
+    d.rectangle([cx - r * 0.80, top + r * 0.06, cx + r * 0.80, band - r * 0.05], fill=GOLD_LIT + (255,))
+
+
+def icon_rotk(px):
+    W = px * SS
+    bg = background(W, W).convert('RGBA')
+    bg.alpha_composite(towers(W * 0.4, W, W, W * 1.02, 9))
+    clown(bg, W / 2, W * 0.62, W * 0.23, crown=True)
+    bg = scanlines(bg, SS * 3)
+    mask = Image.new('L', (W, W), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, W - 1, W - 1], radius=W * 0.18, fill=255)
+    bg.putalpha(mask)
+    return bg.resize((px, px), Image.LANCZOS)
+
+
 if __name__ == '__main__' and len(sys.argv) > 1 and sys.argv[1] == 'rotk':
-    # The Lord of the Rings: The Return of the King's starting logo: the team clown with the game's name. Make it the game's own (a variant like the ones above:
-    # the clown plus a few generic shapes from the game, no game art) and rerun: python make_logo.py rotk
-    big = icon(1024)
+    # The Return of the King's logo: the team clown under a plain crown (no game art).
+    big = icon_rotk(1024)
     big.save(os.path.join(OUT, 'rotk_icon_1024.png'))
-    icon(256).save(os.path.join(OUT, 'rotk_icon_256.png'))
+    icon_rotk(256).save(os.path.join(OUT, 'rotk_icon_256.png'))
     app = os.path.join(os.path.dirname(os.path.dirname(OUT)), 'runtime', 'app')
     os.makedirs(app, exist_ok=True)
-    big.save(os.path.join(app, 'rotk.ico'), sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    for folder in (app, os.path.join(os.path.dirname(os.path.dirname(OUT)), 'launcher')):
+        big.save(os.path.join(folder, 'rotk.ico'), sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     wordmark(2000, 600, False, title='THE LORD OF THE RINGS: THE RETURN OF THE KING', subtitle='NATIVE PC PORT  \u00b7  THE BOZOS',
-             title_size=0.26).save(os.path.join(OUT, 'rotk_banner.png'))
+             title_size=0.26, crown=True).save(os.path.join(OUT, 'rotk_banner.png'))
     print('rotk done')
     sys.exit(0)
 

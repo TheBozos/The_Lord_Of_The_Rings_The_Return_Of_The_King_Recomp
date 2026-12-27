@@ -1,3 +1,5 @@
+<img src="docs/branding/rotk_banner.png" alt="The Lord of the Rings: The Return of the King, native PC port by The Bozos" width="100%">
+
 <div align="center">
 
 # The_Lord_Of_The_Rings_The_Return_Of_The_King_Recomp
@@ -8,7 +10,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 ![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20later)-1b8cff)
 ![Compiler](https://img.shields.io/badge/compiler-GCC%20%7C%20Clang-1b8cff)
 ![Based on](https://img.shields.io/badge/based%20on-BozoEngine-17a35b)
-![Status](https://img.shields.io/badge/status-playable-17a35b)
+![Status](https://img.shields.io/badge/status-playable%20natively%20at%2060%20fps-17a35b)
 
 </div>
 
@@ -20,6 +22,60 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 > | File | SHA-1 |
 > |---|---|
 > | `SLUS_207.70` | `631e9d493094f78132704ef417b7a2115d2aaced` |
+
+## For players (Windows)
+
+**There is no download yet.** The first package, 0.1.0, is made and tested here but not published; until then, see
+[Building](#building). When it is out, it will work like the other ports of The Bozos: unzip it, open **ROTK Launcher.exe**,
+select your own disc image, **Prepare the game** (once, on your PC, offline, with the bundled tools; about 10 GB free),
+then **Play**. The launcher is in English and French. [CHANGELOG.md](CHANGELOG.md) says what it holds.
+
+**What the port adds**, in the settings window (**F2**) and in the game's own **Options** screen, with the pad:
+
+- **Video:** window or full screen, resolution, render scale, anti-aliasing, texture smoothing, a frame rate above the
+  game's 60, and widescreen: 16:10, 16:9, 21:9, 32:9 and 48:9. You see more of the scene at the sides, the HUD moves to the
+  edges (or stays in the middle), and the menus stay in the middle.
+- **Cheats**, off by default: infinite health, infinite missiles, perfect attacks, more experience (x2, x5, x10), all levels
+  and characters unlocked.
+
+Also F5 / F7 to save and load a save state, F11 for full screen. Memory cards and settings are
+kept under `%APPDATA%`, outside the game's folder.
+
+## Screenshots
+
+All from this port, running natively in 16:9 unless noted.
+
+| Helm's Deep: Gandalf among the Uruk-hai | The Paths of the Dead |
+|---|---|
+| <img src="docs/screenshots/helms_deep.jpg" width="420" alt="Gandalf in white with staff and sword before two Uruks, fires and smoke behind"> | <img src="docs/screenshots/paths_of_the_dead.jpg" width="420" alt="Aragorn on a rock in a dark cavern, ghosts glowing blue-green in the distance"> |
+
+| The King of the Dead (in-engine scene) | The walls of Minas Tirith |
+|---|---|
+| <img src="docs/screenshots/king_of_the_dead.jpg" width="420" alt="A crowned skeleton in red robes raising a sword"> | <img src="docs/screenshots/city_walls.jpg" width="420" alt="Gandalf and armoured guards on a stone wall at night"> |
+
+| The courtyard, 200 enemies to hold off | The Black Gate |
+|---|---|
+| <img src="docs/screenshots/city_courtyard.jpg" width="420" alt="Soldiers on the steps of a torch-lit courtyard"> | <img src="docs/screenshots/black_gate.jpg" width="420" alt="Aragorn fighting a robed enemy in green light, Gandalf glowing violet beside him"> |
+
+| Cirith Ungol: Sam against an orc | The Crack of Doom |
+|---|---|
+| <img src="docs/screenshots/cirith_ungol.jpg" width="420" alt="Sam in a cloak facing an orc with a raised sword in a tower chamber"> | <img src="docs/screenshots/mount_doom.jpg" width="420" alt="Two hobbits on a ledge before a glare of lava, a crawling creature on the right"> |
+
+| Against the Army of the Dead | Co-op on one PC, a health bar and marker each |
+|---|---|
+| <img src="docs/screenshots/army_of_the_dead.jpg" width="420" alt="Gandalf surrounded by dead soldiers wrapped in blue-green light under a bare tree"> | <img src="docs/screenshots/coop.jpg" width="420" alt="Two players marked 1P and 2P fighting orcs in the mist before a statue"> |
+
+| Ultrawide (21:9): more of the scene, the HUD at the edges |
+|---|
+| <img src="docs/screenshots/ultrawide.jpg" width="860" alt="The same battle in a very wide picture, the health bar at the far left and the counter at the far right"> |
+
+| The main menu | The game's Options, with two rows of the port's |
+|---|---|
+| <img src="docs/screenshots/main_menu.jpg" width="420" alt="The main menu: Single Player, Co-op, Options, Credits, Online, over a golden city"> | <img src="docs/screenshots/options.jpg" width="420" alt="The Options screen with Video and Cheats added under Difficulty"> |
+
+| Video, driven by the pad | Cheats, all off by default |
+|---|---|
+| <img src="docs/screenshots/video_page.jpg" width="420" alt="The Video page: window, resolution, render scale, anti-aliasing, widescreen, HUD position, frame rate"> | <img src="docs/screenshots/cheats_page.jpg" width="420" alt="The Cheats page: infinite health, infinite missiles, perfect attacks, experience, unlock levels and characters"> |
 
 ## Status
 
@@ -40,7 +96,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Video options and cheats, in F2 and in the game's Options screen | ✅ |
 | Sound (EA's driver, compiled from the disc) | 🔧 plays; not yet judged by ear |
 | Compared picture by picture with a console | ⏳ |
-| Player's package and launcher | 🔧 |
+| Player's package (0.1.0): made, installed from the disc and played here; not published yet | 🔧 |
 | Linux build | ⏳ |
 
 ✅ works · 🔧 in progress · ⏳ not done yet. Online play is out of scope: the menu's entry answers that no network adaptor is
