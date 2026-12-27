@@ -286,18 +286,45 @@ namespace rotk
             material.alphaRef = static_cast<uint8_t>((test >> 4) & 0xffu);
         }
 
+        // A frame's 2D in a wider picture, held until its end (flushTwoD): the HUD's elements are drawn in many pieces, and
+        // each must move as one.
+        struct HeldDraw
+        {
+            Material material;
+            std::vector<Vertex> triangles;
+            std::shared_ptr<const Texture> picture;
+            float lo[2], hi[2];
+            bool world; // projected by the camera: it stays with the 3D
+            int group;
+        };
+        std::vector<HeldDraw> g_held;
+
         // Cut to the game's scissor (SCISSOR_1: x0 bits 0-10, x1 16-26, y0 32-42, y1 48-58, in the frame's pixels) and
         // drawn in the overlay.
         void drawClipped(const uint8_t *rdram, uint32_t ds, const Material &material, std::vector<Vertex> triangles,
-                         const std::shared_ptr<const Texture> &picture)
+                         const std::shared_ptr<const Texture> &picture, bool world = false)
         {
             const uint64_t s = read64(rdram, ds + kDsScissor);
             const float x0 = 1792.0f + static_cast<float>(s & 0x7ffu), x1 = 1793.0f + static_cast<float>((s >> 16) & 0x7ffu),
                         y0 = 1824.0f + static_cast<float>((s >> 32) & 0x7ffu), y1 = 1825.0f + static_cast<float>((s >> 48) & 0x7ffu);
-            if (x0 > 1792.0f || y0 > 1824.0f || x1 < 2304.0f || y1 < 2272.0f)
-                triangles = clipTriangles(triangles, x0, y0, x1, y1);
-            if (!triangles.empty())
-                Renderer::instance().drawOverlay(material, triangles.data(), static_cast<uint32_t>(triangles.size()), picture);
+            // In a wider picture what the game parks just off its screen must not show in the sides: cut to it too. What the
+            // camera projects shows there as the 3D does.
+            const bool wide = widescreen(), whole = x0 <= 1792.0f && x1 >= 2304.0f;
+            if (wide && world && whole)
+                triangles = clipTriangles(triangles, 0.0f, y0, 4096.0f, y1);
+            else if (wide || x0 > 1792.0f || y0 > 1824.0f || x1 < 2304.0f || y1 < 2272.0f)
+                triangles = clipTriangles(triangles, std::max(x0, wide ? 1792.0f : 0.0f), y0, std::min(x1, wide ? 2304.0f : 4096.0f), y1);
+            if (triangles.empty())
+                return;
+            if (!wide)
+                return Renderer::instance().drawOverlay(material, triangles.data(), static_cast<uint32_t>(triangles.size()), picture);
+            HeldDraw d{material, std::move(triangles), picture, {1e9f, 1e9f}, {-1e9f, -1e9f}, world, 0};
+            for (const Vertex &v : d.triangles)
+            {
+                d.lo[0] = std::min(d.lo[0], v.x), d.hi[0] = std::max(d.hi[0], v.x);
+                d.lo[1] = std::min(d.lo[1], v.y), d.hi[1] = std::max(d.hi[1], v.y);
+            }
+            g_held.push_back(std::move(d));
         }
 
         // ---- Primitives ----------------------------------------------------------------------------------------------
@@ -424,7 +451,7 @@ namespace rotk
                             frame(rdram), type, n, ra, picture ? g_placed[{static_cast<uint32_t>(tex0 & 0x3fffu), static_cast<uint32_t>((tex0 >> 20) & 0x3fu)}].file.c_str() : "plain",
                             static_cast<unsigned long long>(alpha), static_cast<unsigned long long>(test), points[0].x, points[0].y,
                             points[n - 1].x, points[n - 1].y, points[0].u, points[0].v, points[n - 1].u, points[n - 1].v, points[0].rgba);
-            drawClipped(rdram, ds, material, std::move(triangles), picture);
+            drawClipped(rdram, ds, material, std::move(triangles), picture, projective);
         }
 
         // 0x13f7e0(prim, xyz, rgba, st, n): n points (float4 each) with optional colours (float4, 1.0 = 255; none: P+0xc0)
@@ -599,6 +626,91 @@ namespace rotk
                             triangles.back().y, triangles.back().rgba);
             drawClipped(rdram, read32(rdram, kDrawState), material, std::move(triangles), picture);
         }
+    }
+
+    // The 2D of a wider picture. A plain draw across the whole width (a fade, a tint, a film's bars) spans the picture; the
+    // rest keeps its size: in play each element (the pieces that touch) stays by the edge it is nearest to, one across the
+    // middle in the middle; the menus' as a whole in the middle, where the squeezed 3D of theirs is.
+    namespace
+    {
+        struct Box
+        {
+            float lo[2], hi[2];
+            int into; // the group it was merged into, itself while it stands
+        };
+        std::vector<Box> g_groups;
+        bool spans(const HeldDraw &d) { return d.lo[0] <= 1793.0f && d.hi[0] >= 2303.0f && !d.picture; }
+        float sideOf(const Box &b)
+        {
+            const float middle = 0.5f * (b.lo[0] + b.hi[0]) - 2048.0f, shift = 256.0f * (wideHudSpan() - wideSqueeze());
+            return middle < -48.0f ? -shift : middle > 48.0f ? shift : 0.0f;
+        }
+    }
+
+    void layoutTwoD()
+    {
+        std::vector<Box> &groups = g_groups;
+        groups.clear();
+        if (widescreen() && inPlay())
+            for (HeldDraw &d : g_held)
+            {
+                if (d.world || spans(d))
+                    continue;
+                // The pictures have empty borders: the two players' gauges meet in the middle by theirs.
+                Box box{{d.lo[0], d.lo[1]}, {d.hi[0], d.hi[1]}, static_cast<int>(groups.size())};
+                const float inset = d.picture ? std::min(10.0f, 0.2f * (d.hi[0] - d.lo[0])) : 0.0f;
+                box.lo[0] += inset, box.hi[0] -= inset;
+                d.group = box.into;
+                for (bool again = true; again;)
+                {
+                    again = false;
+                    for (int g = 0; g < static_cast<int>(groups.size()); ++g)
+                    {
+                        Box &o = groups[static_cast<size_t>(g)];
+                        if (o.into != g || o.lo[0] > box.hi[0] + 2.0f || box.lo[0] > o.hi[0] + 2.0f || o.lo[1] > box.hi[1] + 4.0f ||
+                            box.lo[1] > o.hi[1] + 4.0f)
+                            continue;
+                        o.into = d.group;
+                        for (int c = 0; c < 2; ++c)
+                            box.lo[c] = std::min(box.lo[c], o.lo[c]), box.hi[c] = std::max(box.hi[c], o.hi[c]);
+                        again = true;
+                    }
+                }
+                groups.push_back(box);
+            }
+    }
+
+    float hudShiftAt(float x, float y)
+    {
+        if (!widescreen() || !inPlay())
+            return 0.0f;
+        for (size_t g = 0; g < g_groups.size(); ++g)
+            if (const Box &b = g_groups[g]; b.into == static_cast<int>(g) && x >= b.lo[0] && x <= b.hi[0] && y >= b.lo[1] && y <= b.hi[1])
+                return sideOf(b);
+        return sideOf({{x, y}, {x, y}, 0});
+    }
+
+    void flushTwoD()
+    {
+        const float squeeze = wideSqueeze();
+        for (HeldDraw &d : g_held)
+        {
+            if (!spans(d))
+            {
+                float move = 0.0f;
+                if (!g_groups.empty() && !d.world)
+                {
+                    int g = d.group;
+                    while (g_groups[static_cast<size_t>(g)].into != g)
+                        g = g_groups[static_cast<size_t>(g)].into;
+                    move = sideOf(g_groups[static_cast<size_t>(g)]);
+                }
+                for (Vertex &v : d.triangles)
+                    v.x = 2048.0f + (v.x - 2048.0f) * squeeze + move;
+            }
+            Renderer::instance().drawOverlay(d.material, d.triangles.data(), static_cast<uint32_t>(d.triangles.size()), d.picture);
+        }
+        g_held.clear();
     }
 
     std::shared_ptr<const bozo::render::Texture> placedTexture(uint64_t tex0, bool *solid)

@@ -10,9 +10,11 @@
 #include "bozo/runtime_api.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace rotk
@@ -93,6 +95,106 @@ namespace rotk
 
         bool g_frameOpen = false;
 
+        // A wider picture's sides beside a 4:3 still: the still mirrored at its edge, running into a blurred copy of it that
+        // darkens outwards, so that the menus fill any shape.
+        void drawStillSides()
+        {
+            const float squeeze = wideSqueeze();
+            if (squeeze >= 1.0f)
+                return;
+            static std::shared_ptr<const bozo::render::Texture> soft;
+            static uint64_t softOf = 0;
+            if (!soft || softOf != g_still->key)
+            {
+                constexpr uint32_t kW = 24, kH = 21;
+                auto t = std::make_shared<bozo::render::Texture>();
+                t->width = kW;
+                t->height = kH;
+                t->rgba.resize(kW * kH);
+                // Each texel the mean of an area three texels wide.
+                const auto &in = *g_still;
+                for (uint32_t y = 0; y < kH; ++y)
+                    for (uint32_t x = 0; x < kW; ++x)
+                    {
+                        const auto span = [](uint32_t i, uint32_t n, uint32_t size)
+                        { return std::pair{(i ? i - 1 : 0) * size / n, std::min(size, (i + 2) * size / n)}; };
+                        const auto [x0, x1] = span(x, kW, in.width);
+                        const auto [y0, y1] = span(y, kH, in.height);
+                        uint64_t sum[3] = {}, n = 0;
+                        for (uint32_t v = y0; v < y1; v += 2)
+                            for (uint32_t u = x0; u < x1; u += 2, ++n)
+                                for (int c = 0; c < 3; ++c)
+                                    sum[c] += (in.rgba[v * in.width + u] >> (8 * c)) & 0xffu;
+                        uint32_t p = 0xff000000u;
+                        for (int c = 0; c < 3 && n; ++c)
+                            p |= static_cast<uint32_t>(sum[c] / n) << (8 * c);
+                        t->rgba[y * kW + x] = p;
+                    }
+                t->key = g_still->key ^ 0x726f746b536f6674ull; // "rotkSoft"
+                soft = std::move(t);
+                softOf = g_still->key;
+            }
+            bozo::render::Material material;
+            material.depthTest = false;
+            material.depthWrite = false;
+            material.textureAlpha = false; // the vertices' alpha
+            material.textureFunction = bozo::render::Material::TextureFunction::Modulate;
+            material.clampU = material.clampV = true;
+            static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            const float reach = 0.5f * (1.0f - squeeze) / squeeze; // a side's width, in pictures
+            constexpr float kStep = 1.0f / 32.0f;
+            const auto fold = [](float u) { u = std::fmod(u, 2.0f); return u > 1.0f ? 2.0f - u : u; };
+            for (const bool sharp : {false, true})
+            {
+                std::vector<bozo::render::Vertex> quads;
+                for (const float side : {-1.0f, 1.0f})
+                    for (float at = 0.0f; at < reach; at += kStep)
+                    {
+                        bozo::render::Vertex corner[4];
+                        for (int i = 0; i < 4; ++i)
+                        {
+                            const float d = (i & 1) ? std::min(at + kStep, reach) : at;
+                            corner[i].x = 2048.0f + side * 512.0f * squeeze * (0.5f + d);
+                            corner[i].y = 1824.0f + 448.0f * static_cast<float>(i >> 1);
+                            corner[i].u = side < 0.0f ? fold(d) : 1.0f - fold(d);
+                            corner[i].v = static_cast<float>(i >> 1);
+                            const auto light = static_cast<uint32_t>(128.0f * std::max(0.35f, 1.0f - 1.1f * d));
+                            const auto alpha = static_cast<uint32_t>(sharp ? 128.0f * std::max(0.0f, 1.0f - 14.0f * d) : 128.0f);
+                            corner[i].rgba = light * 0x10101u | alpha << 24;
+                        }
+                        for (const int k : {0, 1, 2, 1, 3, 2})
+                            quads.push_back(corner[k]);
+                    }
+                material.blend = sharp ? bozo::render::Material::Blend::Alpha : bozo::render::Material::Blend::Opaque;
+                const auto &picture = sharp ? g_still : soft;
+                material.tex0 = picture->key;
+                bozo::render::Renderer::instance().draw(material, identity, quads.data(), static_cast<uint32_t>(quads.size()), picture);
+            }
+        }
+
+        // The films are 1.85:1 between black bars in a 4:3 picture. A wider one shows them larger, the bars cut, while the
+        // bars hold nothing. Looked at in every picture: one with something there keeps the whole picture until the film
+        // is next all black. The boot's film starts with a logo over the whole height: whole until then too.
+        float g_movieZoom = 1.0f;
+        void frameMovie(const bozo::render::Texture &t, bool started)
+        {
+            static bool barred = false, first = true;
+            if (started)
+                barred = !std::exchange(first, false);
+            const auto dark = [&](uint32_t y0, uint32_t y1)
+            {
+                for (uint32_t y = y0; y < y1; y += 3)
+                    for (uint32_t x = 0; x < t.width; x += 5)
+                        if (const uint32_t p = t.rgba[y * t.width + x]; (p & 0xffu) >= 40u || ((p >> 8) & 0xffu) >= 40u || ((p >> 16) & 0xffu) >= 40u)
+                            return false;
+                return true;
+            };
+            const uint32_t bar = t.height / 8;
+            const bool bars = dark(0, bar) && dark(t.height - bar, t.height);
+            barred = bars && (barred || dark(bar, t.height - bar));
+            g_movieZoom = barred ? std::min(4.0f / 3.0f, 1.0f / wideSqueeze()) : 1.0f;
+        }
+
         // The still as the frame's first draw, as the console decodes it into the frame buffer: as the renderer's backdrop,
         // behind the frame, the additive draws over it (the level-up flash) hid it in black squares.
         void drawStill()
@@ -107,11 +209,12 @@ namespace rotk
             material.textureAlpha = false;
             material.textureFunction = bozo::render::Material::TextureFunction::Decal;
             material.clampU = material.clampV = true;
+            drawStillSides();
             static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
             bozo::render::Vertex corner[4];
             for (int i = 0; i < 4; ++i)
             {
-                corner[i].x = 1792.0f + 512.0f * static_cast<float>(i & 1);
+                corner[i].x = wideX(1792.0f + 512.0f * static_cast<float>(i & 1));
                 corner[i].y = 1824.0f + 448.0f * static_cast<float>(i >> 1);
                 corner[i].u = static_cast<float>(i & 1);
                 corner[i].v = static_cast<float>(i >> 1);
@@ -193,7 +296,9 @@ namespace rotk
             const bool shown = rdram[kDisplayOff] == 0;
             if (shown)
             {
+                layoutTwoD();
                 flushDraws(); // the frame's 3D (rotk_3d.cpp) before it is published
+                flushTwoD();
                 auto &r = bozo::render::Renderer::instance();
                 if (!g_frameOpen)
                     beginFrame();
@@ -204,10 +309,16 @@ namespace rotk
                     picture = g_moviePicture;
                     version = g_movieVersion;
                 }
+                const uint32_t idle = g_movieIdle;
                 g_movieIdle = version != g_movieShown ? 0 : g_movieIdle + 1;
                 g_movieShown = version;
                 if (picture && g_movieIdle < 8)
-                    r.setBackdrop(picture, screen(), 2048.0f - 256.0f, 2048.0f - 224.0f, 512.0f, 448.0f);
+                {
+                    if (g_movieIdle == 0)
+                        frameMovie(*picture, idle >= 8);
+                    const float w = 512.0f * wideSqueeze() * g_movieZoom, h = 448.0f * g_movieZoom;
+                    r.setBackdrop(picture, screen(), 2048.0f - 0.5f * w, 2048.0f - 0.5f * h, w, h);
+                }
                 else
                     r.clearBackdrop();
                 if (trace())
@@ -216,6 +327,7 @@ namespace rotk
                 r.publishOverlay(screen());
                 r.endFrame();
                 g_frameOpen = false;
+                beginWideFrame(rdram);
                 const uint16_t v = (bozo::port::vblankCount(rt) & 1u) == 0 ? 1 : 0;
                 std::memcpy(rdram + kField, &v, 2);
                 beginFrame();

@@ -53,10 +53,27 @@ namespace rotk
     void installThreeD(bozo::port::Registry &registry); // rotk_3d.cpp
     void threeDState(bozo::state::Archive &archive);
     void flushDraws();                                  // the frame's queued 3D draws, to the renderer in the game's order
-    // Widescreen: the 3D squeezed by 3/4 around the middle of the game's 4:3 picture. Not offered yet.
-    constexpr float kWideSqueeze = 0.75f;
-    inline bool widescreen() { return false; }
-    inline float wideX(float x) { return widescreen() ? 2048.0f + (x - 2048.0f) * kWideSqueeze : x; }
+    // ---- Wider pictures (rotk_wide.cpp) ----
+    // The renderer keeps the game's 512 x 448 screen and the window shows it in the shape chosen, so what keeps its shape
+    // is squeezed in x around the middle by wideSqueeze() = (4/3) / aspect (1: the console's 4:3); 3/4 in 16:9. The 3D
+    // shows more at the sides, the 2D keeps its own size. Read once a frame, on the game's thread (beginWideFrame).
+    struct WideHooks
+    {
+        float (*aspect)() = nullptr;    // the shape asked for, 0 for 4:3
+        bool (*hud16x9)() = nullptr;    // the HUD within a 16:9 area instead of at the picture's edges
+        void (*shown)(float) = nullptr; // the picture's shape from now on, 0 for 4:3
+    };
+    extern WideHooks wideHooks;
+    void beginWideFrame(const uint8_t *rdram);
+    float wideSqueeze();
+    float wideHudSpan(); // where the HUD's edges are: 1 the picture's own, less for a narrower area
+    bool inPlay();       // a level is being played and not paused: the HUD goes to the edges, else the 2D keeps to the middle
+    inline bool widescreen() { return wideSqueeze() < 1.0f; }
+    inline float wideX(float x) { return 2048.0f + (x - 2048.0f) * wideSqueeze(); }
+    void installWide(bozo::port::Registry &registry);
+    void layoutTwoD();                   // where the frame's 2D goes (rotk_2d.cpp), before the 3D is flushed
+    void flushTwoD();                    // the frame's 2D, drawn there
+    float hudShiftAt(float x, float y);  // how far the HUD element at a point of the 4:3 screen moves (after the squeeze)
     // An override's call of the game's own function (as TTA's callGame): on a copy of the context, which the engine never
     // stops (docs/specs/kernel.md 3b). On the thread's own, a vblank due inside would leave the function at that point, and
     // the override's return would drop the rest of it. A function that waits on another thread can't be called so: reported.

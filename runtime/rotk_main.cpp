@@ -114,6 +114,8 @@ int main(int argc, char **argv)
             windowOptions.captureDir = argv[++i];
         else if (a == "--capture-frame" && more)
             windowOptions.captureFrames.push_back(std::stoull(argv[++i]));
+        else if (a == "--window-size" && more) // WxH
+            std::sscanf(argv[++i], "%dx%d", &windowOptions.width, &windowOptions.height);
         else if (a == "--fullscreen")
             windowOptions.fullscreen = true;
 #endif
@@ -121,7 +123,7 @@ int main(int argc, char **argv)
         {
             std::fprintf(stderr, "Usage: rotk [--frames N] [--headless] [--hidden] [--elf FILE] [--iso FILE] [--symbols FILE]\n"
                                  "            [--card-dir DIR] [--pad-script FILE] [--pad-script2 FILE] [--dump-ram FILE]\n"
-                                 "            [--capture-dir DIR] [--capture-frame N] [--fullscreen] [--skip-movies] [--game-option NAME]\n"
+                                 "            [--capture-dir DIR] [--capture-frame N] [--window-size WxH] [--fullscreen] [--skip-movies] [--game-option NAME]\n"
                                  "            [--level N] [--player N] [--win-at FRAME]\n"
                                  "            [--profile-io] [--load-state FILE] [--save-state FILE --save-state-at FRAME]\n");
             return a == "--help" ? 0 : 2;
@@ -151,10 +153,17 @@ int main(int argc, char **argv)
     const bool deterministic = std::getenv("ROTK_DETERMINISTIC") != nullptr;
     options.realTime = window && !deterministic;
 #ifdef ROTK_WITH_WINDOW
+    rotk::wideHooks.shown = [](float aspect) { bozo::app::setPictureAspect(aspect); };
     if (window && !scripted && !deterministic && !hidden)
     {
+        bozo::app::video::offerWidescreen(true);
+        bozo::app::video::offerWidescreen16x10(true);
+        bozo::app::video::offerWidescreenUltrawide(true);
         bozo::app::video::loadAtStartup(windowOptions.width, windowOptions.height);
         windowOptions.videoSettings = true;
+        // The Video tab's shapes (rotk_wide.cpp).
+        rotk::wideHooks.aspect = [] { return bozo::app::video::widescreenAspect(bozo::app::video::shared().applied); };
+        rotk::wideHooks.hud16x9 = [] { return bozo::app::video::shared().applied.widescreenHud16x9; };
         // A played game keeps its memory cards on disk; tests use fresh cards in memory unless given --card-dir.
         if (options.cardDir.empty())
             if (char *pref = SDL_GetPrefPath("TheBozos", "The Return of the King"))

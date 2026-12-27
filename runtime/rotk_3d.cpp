@@ -838,16 +838,17 @@ namespace rotk
                     runJobs();
                 pick();
                 auto &renderer = bozo::render::Renderer::instance();
+                const float squeeze = wideSqueeze();
                 uint64_t lastKey = 0;
                 renderer.setKey(0);
                 for (size_t i = 0; i < m_count; ++i)
                 {
                     Deferred &d = m_entries[i];
                     const auto &vertices = d.copyFrom >= 0 ? m_entries[static_cast<size_t>(d.copyFrom)].vertices : d.vertices;
-                    // Widescreen: x' = 2048 + (x - 2048) 3/4 after the projection, i.e. row 0 = 3/4 row 0 + 512 row 3.
+                    // Widescreen: x' = 2048 + (x - 2048) s after the projection, i.e. row 0 = s row 0 + 2048 (1 - s) row 3.
                     if (widescreen() && !d.fullWidth)
                         for (int c = 0; c < 4; ++c)
-                            d.matrix[4 * c] = kWideSqueeze * d.matrix[4 * c] + 2048.0f * (1.0f - kWideSqueeze) * d.matrix[4 * c + 3];
+                            d.matrix[4 * c] = squeeze * d.matrix[4 * c] + 2048.0f * (1.0f - squeeze) * d.matrix[4 * c + 3];
                     if (!vertices.empty())
                     {
                         if (d.key != lastKey)
@@ -860,8 +861,18 @@ namespace rotk
                             if (widescreen())
                             {
                                 wide.assign(vertices.begin(), vertices.end());
+                                // The interface's glows (no depth test, on its plane: Z 694428 in play, 694532 in the
+                                // menus) go with the HUD element they are on.
+                                float move = 0.0f;
+                                if (!d.material.depthTest && vertices[0].z > 694000.0f && vertices[0].z < 695000.0f)
+                                {
+                                    float x = 0.0f, y = 0.0f;
+                                    for (const auto &q : wide)
+                                        x += q.x, y += q.y;
+                                    move = hudShiftAt(x / static_cast<float>(wide.size()), y / static_cast<float>(wide.size()));
+                                }
                                 for (auto &q : wide)
-                                    q.x = wideX(q.x);
+                                    q.x = wideX(q.x) + move;
                                 v = wide.data();
                             }
                             renderer.drawTracked(d.material, v, static_cast<uint32_t>(vertices.size()), d.texture, d.ids.data());
