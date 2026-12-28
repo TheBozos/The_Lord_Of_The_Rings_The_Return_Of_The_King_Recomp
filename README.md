@@ -25,12 +25,13 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 
 ## For players
 
-**There is no download yet.** The first packages, 0.1.0 for Windows and Linux, are made and tested here but not published; until then, see
-[Building](#building). When it is out, it will work like the other ports of The Bozos: unzip it, open **ROTK Launcher.exe**
-(`rotk-launcher` on Linux),
-select your own disc image, **Prepare the game** (once, on your PC, offline, with the bundled tools, or on Linux with
-your distribution's compiler and FFmpeg: the README in the package lists what to install; about 10 GB free),
-then **Play**. The launcher is in English and French. [CHANGELOG.md](CHANGELOG.md) says what it holds.
+1. Download the latest version from the [releases](https://github.com/TheBozos/The_Lord_Of_The_Rings_The_Return_Of_The_King_Recomp/releases/latest):
+   `ROTK_Recomp-<version>-bozo.zip` for Windows, `ROTK_Recomp-<version>-linux.tar.gz` for Linux. The release page gives the
+   SHA-256 to check, and what to install first on Linux (a compiler, FFmpeg and a few libraries).
+2. Extract it anywhere except Program Files, with about 15 GB free, and start **ROTK Launcher.exe** (`rotk-launcher` on Linux).
+3. Select your own disc image, **Prepare the game** (once, on your PC), then **Play**.
+
+The launcher is in English and French, and offers updates. [CHANGELOG.md](CHANGELOG.md) says what each version holds.
 
 **What the port adds**, in the settings window (**F2**) and in the game's own **Options** screen, with the pad:
 
@@ -99,7 +100,7 @@ All from this port, running natively in 16:9 unless noted.
 | Video options and cheats, in F2 and in the game's Options screen | ✅ |
 | Sound (EA's driver, compiled from the disc) | 🔧 plays; not yet judged by ear |
 | Compared picture by picture with a console | ⏳ |
-| Player's package (0.1.0): made, installed from the disc and played here; not published yet | 🔧 |
+| Players' packages for Windows and Linux, with a launcher | ✅ |
 | Quit Game, in the main menu and in the pause menu | ✅ |
 | Linux build (WSL Ubuntu 26.04, GCC 15): the game's memory identical to Windows' on six routes, its pictures within rounding | ✅ |
 | Linux on a real desktop, with a graphics card and sound | ⏳ |
