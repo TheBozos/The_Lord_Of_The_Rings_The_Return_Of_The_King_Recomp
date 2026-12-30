@@ -6,6 +6,7 @@
 #include "bozo/render/renderer.h"
 #include "bozo/state.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -38,6 +39,25 @@ namespace rotk
     }
     // A tracing or debugging switch from the environment, null without one.
     inline const char *env(const char *name) { return std::getenv(name); }
+    // ROTK_SLOW_TRACE=MS: each frame the game's thread took longer over, and what of the port's it spent the time in.
+    enum class Cost
+    {
+        Texture,
+        Mesh,
+        Match,
+        Group,
+        Still,
+        Draw,
+        kCosts
+    };
+    inline double g_costs[static_cast<int>(Cost::kCosts)]{}; // the game's thread only
+    struct CostTimer
+    {
+        explicit CostTimer(Cost c) : cost(c) {}
+        ~CostTimer() { g_costs[static_cast<int>(cost)] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); }
+        Cost cost;
+        std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    };
     inline void ret(R5900Context *ctx) { ctx->pc = ctx->r[31].uw[0]; }
 
     // Return of the King's overrides on BozoEngine (rotk_port.cpp).

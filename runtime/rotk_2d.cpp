@@ -10,6 +10,7 @@
 // - a texture is found by where the game last placed its group (0x1d0930, 0x1d0790), its pixels in the offline conversion
 //   of the player's disc (tools/rotk_textures.py) by the hash of the group's pixel block;
 // - text is the glyph vertices the font code writes for a packet of strings (0x134e90 .. 0x135b50), over the glyph sheet the font was made from (0x1343e0).
+#include "rotk_loader.h"
 #include "rotk_port.h"
 
 #include "rotk_functions.h"
@@ -92,11 +93,24 @@ namespace rotk
         }
 
         // A converted picture: "ROTX", u16 width, u16 height, u32 flags, u32 0, RGBA with the GS's alpha.
-        std::shared_ptr<const Texture> texture(const std::string &file)
+        // The menus' leaf pointer has faint specks on the disc, a dotted line up from its tip (columns 46 to 53 of the
+        // rows above it, apart from the leaf), which a sharp picture shows. Known by its content: the leaf without them.
+        void cleanLeaf(Texture &t)
         {
-            static std::unordered_map<std::string, std::shared_ptr<const Texture>> cache;
-            if (auto it = cache.find(file); it != cache.end())
-                return it->second;
+            if (t.width != 64 || t.height != 64)
+                return;
+            uint64_t h = 0xcbf29ce484222325ull;
+            for (uint32_t texel : t.rgba)
+                for (int k = 0; k < 4; ++k)
+                    h = (h ^ ((texel >> (k * 8)) & 0xffu)) * 0x100000001b3ull;
+            if (h == 0x5f13fc88b3b41190ull)
+                for (uint32_t y = 0; y < 20; ++y)
+                    for (uint32_t x = 46; x < 64; ++x)
+                        t.rgba[y * 64 + x] = 0;
+        }
+
+        std::shared_ptr<const Texture> readTexture(const std::string &file)
+        {
             std::shared_ptr<Texture> t;
             if (FILE *f = std::fopen((textureDir() + "/" + file).c_str(), "rb"))
             {
@@ -111,13 +125,20 @@ namespace rotk
                     t->version = 1;
                     if (std::fread(t->rgba.data(), 4, t->rgba.size(), f) != t->rgba.size())
                         t.reset();
+                    else
+                        cleanLeaf(*t);
                 }
                 std::fclose(f);
             }
             if (!t)
                 std::fprintf(stderr, "[rotk:2d] %s cannot be read\n", file.c_str());
-            cache[file] = t;
             return t;
+        }
+        FileCache<std::string, Texture> g_textures(readTexture);
+        std::shared_ptr<const Texture> texture(const std::string &file)
+        {
+            const CostTimer timer(Cost::Texture);
+            return g_textures.get(file);
         }
 
         // Where the game placed its textures: (TBP0, PSM) -> the picture's file ("": not converted) and size.
@@ -166,6 +187,7 @@ namespace rotk
             Known &k = known[pixels];
             if (k.bytes != bytes || k.sample != sample)
             {
+                const CostTimer timer(Cost::Group);
                 const auto it = index().find(groupHash(rdram + pixels, bytes));
                 k = {bytes, sample, it == index().end() ? nullptr : &it->second};
             }
@@ -215,6 +237,18 @@ namespace rotk
             callOriginal(func_0x1d0790, rdram, ctx, rt);
             ctx->pc = ra;
             placeGroup(rdram, group);
+        }
+
+        // 0x1d0860(group, ..): a group just read from the disc, its pointers fixed up. Its pictures are drawn later.
+        void createGroup(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t ra = ctx->r[31].uw[0], group = ctx->r[4].uw[0];
+            callOriginal(func_0x1d0860, rdram, ctx, rt);
+            ctx->pc = ra;
+            if (const std::vector<std::string> *files = groupFiles(rdram, group))
+                for (const std::string &file : *files)
+                    if (!file.empty())
+                        g_textures.want(file);
         }
 
         // ---- Triangles -----------------------------------------------------------------------------------------------
@@ -944,6 +978,7 @@ namespace rotk
         // directly, past the override.
         registry.registerFunction(0x1721a0, sendGroup);
         registry.registerFunction(0x1d0790, loadGroup);
+        registry.registerFunction(0x1d0860, createGroup);
         registry.registerFunction(0x13f7e0, primitive);
         registry.registerFunction(0x251e70, projectMarker);
         registry.registerFunction(0x1343e0, makeFont);

@@ -238,6 +238,7 @@ namespace rotk
             const uint64_t hash = hashBytes(rdram + at, size);
             if (g_still && at == g_stillAddress && bytes == g_stillBytes && hash == g_stillHash)
                 return;
+            const CostTimer timer(Cost::Still);
             g_stillAddress = at;
             g_stillBytes = bytes;
             g_stillHash = hash;

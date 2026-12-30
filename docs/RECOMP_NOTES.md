@@ -155,6 +155,12 @@ drop when the engine takes the byte form.
 - Textures: level groups pass through 0x1721a0, characters' through 0x1fd300.
 - Lights: 0x18c9c0 adds up the light boxes a character stands in (list 0x304210, 12 bytes an entry, count gp+0x4008; type at
   +0x10, half size +0x20, position +0x70, ten coefficients +0xe0) into character+0x1a0; 0x18b960 tests one box.
+- A second light: G+0x160 (character+0x300) -> ten more coefficients, or 0. 0x17c580 turns them by the camera's view matrix
+  (RC+0x10 -> +0x40) when the draw mode G+0x16c has 0x10000, and adds them to the first. On the character and upgrade screens
+  it is all the light most characters get (their own is 0, outside every box). Evidence: the same save on the same screen in
+  PCSX2 (`tools/pcsx2/pcsx2_run.py`), G+0x160 = 0x17306f0, the coefficients of the third box; without it the port drew the
+  characters and the rings black, with it the pictures match. Without the bit both lights are turned by the clip matrix
+  RC+0x260 (not seen in use).
 - Which converted model a resource in memory is: by its header, then by the CRC-32 of 64-byte blocks of its geometry. With TTA's 512-byte blocks 17 small props (arrows, thrown weapons, Gandalf's second weapon) had no block left as on the disc, because 0x17fef0 turns a skin's offsets into pointers in place, and the first model with the same header was drawn for them (level 10 drew a model of PAT01). `ROTK_3D_TRACE=2` prints the score, the next best, and AMBIGUOUS on a tie. The one tie left (Cobj 10 / 11 and 12 / 13 of the same packs) has the same geometry; the textures come from memory.
 - A skin's sections: kind 1 is geometry, kind 3 the table of the sections' names, 16 bytes each (0x20edb0 looks for it): `01` the body, `05` the shadow, `01SWORD`, `01SHIELD`, `01HELMET`... 0x20f6f0 turns the names into the visibility mask. The Uruk in the opening scene of level 14 (CIR01 scbm 12) has `01` and `05` only: it carries no weapon on the disc.
 - The material name `default` gets an empty binding from the game itself (0x17fef0 compares its first 7 letters, string 0x2918a8). No pack has such a texture; where it is a model's only material and was measured (MIN02 13, CIR00 32, SHE01 11), the model is a dummy triangle a few hundredths wide.
@@ -313,9 +319,20 @@ asks for those volumes itself (`ROTK_VOICE_TRACE`), so this is taken to be the c
   where the particles are drawn (`moveMenuGlow`).
 - Not checked: sound by ear; pictures against a console's.
 
+## Loading (30 December 2026)
+
+- The converted textures and meshes are read by background threads (`runtime/rotk_loader.h`) once the game has the resource
+  in memory: a texture group at 0x1d0860, a mesh at 0x13ecd0. They were read by the game's thread in the first frame that
+  drew them: 2283 ms on level 0 with nothing cached, 245 ms on level 9 cached (22 ms now).
+- Sound over levels 4, 7, 9 and 11 (900 frames each, SDL's dummy device): the queue ran dry 54 times without this, never with it
+  (its lowest 29 ms of 64). To repeat: `SDL_AUDIO_DRIVER=dummy ROTK_SLOW_TRACE=20 rotk --hidden --level N --skip-movies`.
+- `ROTK_SLOW_TRACE=MS` prints the frames that took the game's thread longer, with the port's costs, and the sound queue's
+  statistics. The 30 to 80 ms frames left during a load are mostly the game's wait for its disc stream (0x155300), not work.
+- `DiscAhead` reads the disc image ahead of the stream into the system's cache. Its effect is not measured (a cold disc image).
+- 0x1392f0, the packs' LZ, is native: the same bytes on every block of three levels (some 9,400), 2.8 times faster.
+- Tried without effect: the engine's `cd.driveTime` off (the same sound length, the same leap of the EE clock in a load).
+
 ## To look at
 
-- Character select and the upgrade screen show the characters as black shapes: the light boxes there are at z -40, -20, -60 and
-  100, and whether the console lights them has not been compared.
 - Options shows difficulty Easy when opened from the main menu after Exit To Menu, Normal from the pause menu. Possibly the
   game's own reset.

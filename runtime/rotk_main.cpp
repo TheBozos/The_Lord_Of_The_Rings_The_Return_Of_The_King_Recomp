@@ -8,6 +8,7 @@
 #include "bozo/render/renderer.h"
 #include "rotk_audio.h"
 #include "rotk_functions.h"
+#include "rotk_loader.h"
 #include "rotk_port.h"
 #include "rotk_remote.h"
 #ifdef _WIN32
@@ -293,13 +294,29 @@ int main(int argc, char **argv)
     rotk::RemotePad remotePad(host);
     if (remote)
         host.libraries().pad.input = &remotePad;
+    rotk::DiscAhead discAhead(options.iso);
     host.onFrame = [&](uint64_t f, const R5900Context *ctx)
     {
+        if (const auto &cd = host.libraries().cd; cd.streaming)
+            discAhead.follow((static_cast<uint64_t>(cd.streamLbn) + cd.delivered) * bozo::libs::kSectorBytes);
         if (remote)
             remotePad.frame(f);
         if (rotk::takeQuitRequest()) // Quit Game, confirmed in the game's menus
             host.requestStop();
-        pacer.frameEnd();
+        if (static const double slow = rotk::env("ROTK_SLOW_TRACE") ? std::atof(rotk::env("ROTK_SLOW_TRACE")) : 0.0; slow > 0.0)
+        {
+            static auto from = std::chrono::steady_clock::now();
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+            const auto &c = rotk::g_costs;
+            if (ms >= slow)
+                std::printf("[rotk:slow] frame %llu: %.1f ms (textures read %.1f, meshes read %.1f, meshes matched %.1f, groups %.1f, stills %.1f, "
+                            "the 3D's draws %.1f)\n", (unsigned long long)f, ms, c[0], c[1], c[2], c[3], c[4], c[5]);
+            std::fill(std::begin(rotk::g_costs), std::end(rotk::g_costs), 0.0);
+            pacer.frameEnd();
+            from = std::chrono::steady_clock::now();
+        }
+        else
+            pacer.frameEnd();
         const auto hold = [](const std::atomic<uint64_t> &counter, uint64_t until)
         {
             const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -318,10 +335,14 @@ int main(int argc, char **argv)
     bozo::app::AudioOptions audioOptions;
     audioOptions.latencyMs = 64.0;
     audioOptions.maxQueueMs = 160.0;
+    audioOptions.stats = rotk::env("ROTK_SLOW_TRACE") != nullptr;
     bozo::app::AudioDevice audio(audioOptions);
     if (window && !scripted && !hidden)
         host.libraries().pad.input = &devices;
-    const bool sound = window && !scripted && !deterministic && !hidden;
+    // A hidden window is silent; with SDL's own silent device (SDL_AUDIO_DRIVER=dummy) the queue still runs, and the
+    // engine's statistics tell whether it ran dry.
+    const char *driver = rotk::env("SDL_AUDIO_DRIVER");
+    const bool sound = window && !scripted && !deterministic && (!hidden || (driver && std::strcmp(driver, "dummy") == 0));
 #endif
     FILE *recording = recordAudio.empty() ? nullptr : std::fopen(recordAudio.c_str(), "wb");
     host.onAudio = [&](uint64_t, const int16_t *pcm, size_t count)

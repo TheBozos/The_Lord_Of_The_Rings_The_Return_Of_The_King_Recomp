@@ -12,6 +12,7 @@
 // bytes: +0 its record in the mesh resource (record +0x88 the shader type). The renders by type are in the table 0x288b60
 // (0x44 bytes a type, +0x2c the render). RC = **(gp-0x7abc): +0x20 the object, +0x260 world to clip, +0x2e0 object to GS
 // screen, +0x440 / +0x450 the viewport.
+#include "rotk_loader.h"
 #include "rotk_port.h"
 
 #include "rotk_functions.h"
@@ -45,10 +46,10 @@ namespace rotk
         constexpr uint32_t kContext = kGp - 0x7abc; // -> -> RC
         // The skin context G (set by 0x17c290; the character E = G - 0x1a0): +0 the light, ten order-2 coefficients of 16
         // bytes; +0x140 the visible sections (128 bits); +0x150 -> the bones; +0x154 -> the placement; +0x158 -> the light's
-        // direction for the shadow, +0x164 the character's scale, +0x16c the draw mode, +0x170 the shadow's strength,
+        // direction for the shadow, +0x160 -> a second light or 0 (addSecondLight), +0x164 the character's scale, +0x16c the draw mode, +0x170 the shadow's strength,
         // +0x178 the fade.
         constexpr uint32_t kSkinContext = kGp + 0x3718;
-        constexpr uint32_t kSkinVisible = 0x140, kSkinBones = 0x150, kSkinPlacement = 0x154, kSkinLight = 0x158, kSkinScale = 0x164,
+        constexpr uint32_t kSkinVisible = 0x140, kSkinBones = 0x150, kSkinPlacement = 0x154, kSkinLight = 0x158, kSkinSecond = 0x160, kSkinScale = 0x164,
                            kSkinMode = 0x16c, kSkinStrength = 0x170, kSkinFade = 0x178;
         constexpr uint32_t kDefaultLight = kGp - 0x2fa0, kDefaultStrength = kGp - 0x2f90; // 0x184200
 
@@ -124,9 +125,36 @@ namespace rotk
             std::unordered_map<uint32_t, Node> byOffset; // record offset -> node
         };
 
-        template <typename T> bool get(FILE *f, T &v) { return std::fread(&v, sizeof(T), 1, f) == 1; }
+        // A converted file, read whole.
+        struct Bytes
+        {
+            std::vector<uint8_t> data;
+            size_t at = 0;
+            bool open(const std::string &path)
+            {
+                FILE *f = std::fopen(path.c_str(), "rb");
+                if (!f)
+                    return false;
+                std::fseek(f, 0, SEEK_END);
+                const long size = std::ftell(f);
+                std::fseek(f, 0, SEEK_SET);
+                data.resize(size > 0 ? static_cast<size_t>(size) : 0);
+                const bool ok = std::fread(data.data(), 1, data.size(), f) == data.size();
+                std::fclose(f);
+                return ok;
+            }
+        };
+        size_t take(void *to, size_t size, size_t count, Bytes &f) // as fread
+        {
+            const size_t n = std::min(count, size ? (f.data.size() - f.at) / size : 0);
+            if (n)
+                std::memcpy(to, f.data.data() + f.at, n * size);
+            f.at += n * size;
+            return n;
+        }
+        template <typename T> bool get(Bytes &f, T &v) { return take(&v, sizeof(T), 1, f) == 1; }
 
-        bool readBatch(FILE *f, Batch &batch, bool skinned)
+        bool readBatch(Bytes &f, Batch &batch, bool skinned)
         {
             uint8_t registerCount = 0;
             uint32_t count = 0;
@@ -136,7 +164,7 @@ namespace rotk
             {
                 uint8_t reg = 0, pad[7];
                 uint64_t value = 0;
-                ok = get(f, reg) && std::fread(pad, 1, 7, f) == 7 && get(f, value);
+                ok = get(f, reg) && take(pad, 1, 7, f) == 7 && get(f, value);
                 batch.registers.emplace_back(reg, value);
             }
             if (!ok)
@@ -157,15 +185,15 @@ namespace rotk
                 if (skinned)
                 {
                     float p[8];
-                    ok = std::fread(p, 4, 8, f) == 8 && get(f, batch.colours[v]) && std::fread(batch.bones[v].data(), 1, 4, f) == 4 &&
-                         std::fread(batch.weights[v].data(), 4, 4, f) == 4 && get(f, batch.adc[v]) && std::fread(pad, 1, 7, f) == 7;
+                    ok = take(p, 4, 8, f) == 8 && get(f, batch.colours[v]) && take(batch.bones[v].data(), 1, 4, f) == 4 &&
+                         take(batch.weights[v].data(), 4, 4, f) == 4 && get(f, batch.adc[v]) && take(pad, 1, 7, f) == 7;
                     out.x = p[0], out.y = p[1], out.z = p[2], out.u = p[6], out.v = p[7];
                     batch.normals[v] = {p[3], p[4], p[5]};
                 }
                 else
                 {
                     float p[5];
-                    ok = std::fread(p, 4, 5, f) == 5 && get(f, batch.colours[v]) && get(f, batch.adc[v]) && std::fread(pad, 1, 3, f) == 3;
+                    ok = take(p, 4, 5, f) == 5 && get(f, batch.colours[v]) && get(f, batch.adc[v]) && take(pad, 1, 3, f) == 3;
                     out.x = p[0], out.y = p[1], out.z = p[2], out.u = p[3], out.v = p[4];
                 }
             }
@@ -176,7 +204,7 @@ namespace rotk
                 for (uint32_t v = 0; ok && v < count; ++v)
                 {
                     uint8_t pad[3];
-                    ok = std::fread(batch.deltas[v].data(), 2, 4, f) == 4 && get(f, batch.weightIndex[v]) && std::fread(pad, 1, 3, f) == 3;
+                    ok = take(batch.deltas[v].data(), 2, 4, f) == 4 && get(f, batch.weightIndex[v]) && take(pad, 1, 3, f) == 3;
                     batch.weightIndex[v] &= 3u;
                 }
             }
@@ -236,18 +264,18 @@ namespace rotk
             batches = std::move(out);
         }
 
-        std::shared_ptr<const Mesh> loadMesh(uint32_t file)
+        std::shared_ptr<const Mesh> loadMesh(const uint32_t &file)
         {
             char name[16];
             std::snprintf(name, sizeof(name), "/%05u.mesh", file);
-            FILE *f = std::fopen((meshDir() + name).c_str(), "rb");
-            if (!f)
+            Bytes f;
+            if (!f.open(meshDir() + name))
                 return nullptr;
             auto mesh = std::make_shared<Mesh>();
             char magic[4], type[5] = {};
             uint32_t version = 0, nodes = 0, index = 0, size = 0;
-            bool ok = std::fread(magic, 1, 4, f) == 4 && std::memcmp(magic, "ROTM", 4) == 0 && get(f, version) && version == 2 &&
-                      get(f, nodes) && std::fread(type, 1, 4, f) == 4 && get(f, index) && get(f, size);
+            bool ok = take(magic, 1, 4, f) == 4 && std::memcmp(magic, "ROTM", 4) == 0 && get(f, version) && version == 2 &&
+                      get(f, nodes) && take(type, 1, 4, f) == 4 && get(f, index) && get(f, size);
             mesh->name = std::string(type) + " " + std::to_string(index);
             for (uint32_t n = 0; ok && n < nodes; ++n)
             {
@@ -258,7 +286,7 @@ namespace rotk
                 if (!ok)
                     break;
                 node.geoBlocks.resize(blocks);
-                ok = std::fread(node.geoBlocks.data(), 4, blocks, f) == blocks;
+                ok = take(node.geoBlocks.data(), 4, blocks, f) == blocks;
                 uint32_t sections = 1;
                 if (ok && node.kind == 3)
                     ok = get(f, sections);
@@ -278,7 +306,6 @@ namespace rotk
                 joinBatches(node.batches);
                 mesh->byOffset.emplace(offset, std::move(node));
             }
-            std::fclose(f);
             if (!ok)
                 std::fprintf(stderr, "[rotk:3d] %s%s: truncated or malformed\n", meshDir().c_str(), name);
             return ok ? mesh : nullptr;
@@ -309,6 +336,7 @@ namespace rotk
         // game writes TEX0 and TEX1 into static geometry and pointers into a skin's tables, nothing else.
         uint32_t geometryScore(const uint8_t *rdram, const Mesh &m, uint32_t payload)
         {
+            const CostTimer timer(Cost::Match);
             uint32_t score = 0;
             for (const auto &[offset, node] : m.byOffset)
                 for (uint32_t b = 0; b < node.geoBlocks.size(); ++b)
@@ -326,16 +354,14 @@ namespace rotk
             static const auto index = []
             {
                 std::map<std::tuple<uint32_t, uint32_t, uint32_t>, std::vector<uint32_t>> i;
-                FILE *f = std::fopen((meshDir() + "/meshes.idx").c_str(), "rb");
+                Bytes f;
                 char magic[4];
                 uint32_t count = 0, e[5];
-                if (f && std::fread(magic, 1, 4, f) == 4 && std::memcmp(magic, "ROTI", 4) == 0 && get(f, count))
-                    for (uint32_t n = 0; n < count && std::fread(e, 4, 5, f) == 5; ++n)
+                if (f.open(meshDir() + "/meshes.idx") && take(magic, 1, 4, f) == 4 && std::memcmp(magic, "ROTI", 4) == 0 && get(f, count))
+                    for (uint32_t n = 0; n < count && take(e, 4, 5, f) == 5; ++n)
                         i[{e[1], e[2], e[3]}].push_back(e[0]);
                 else
                     std::fprintf(stderr, "[rotk:3d] no converted meshes at %s (tools/rotk_meshes.py)\n", meshDir().c_str());
-                if (f)
-                    std::fclose(f);
                 return i;
             }();
             return index;
@@ -359,21 +385,34 @@ namespace rotk
             return g_payloadOf[record] = found;
         }
 
+        FileCache<uint32_t, Mesh> g_meshes(loadMesh); // by file number
+        std::tuple<uint32_t, uint32_t, uint32_t> headerOf(const uint8_t *rdram, uint32_t payload)
+        {
+            return {read32(rdram, payload + 0x10) & 0xffffu, read32(rdram, payload + 0x14), read32(rdram, payload + 0x18)};
+        }
+        // A mesh resource just read from the disc: every converted mesh with its header, before it is drawn.
+        void wantMeshes(const uint8_t *rdram, uint32_t payload)
+        {
+            if (const auto it = meshIndex().find(headerOf(rdram, payload)); it != meshIndex().end())
+                for (uint32_t file : it->second)
+                    g_meshes.want(file);
+        }
+
         const Mesh *meshAt(const uint8_t *rdram, uint32_t payload)
         {
             if (const auto it = g_meshAt.find(payload); it != g_meshAt.end())
                 return it->second.get();
-            static std::unordered_map<uint32_t, std::shared_ptr<const Mesh>> loaded; // by file number, kept
-            const auto key = std::make_tuple(read32(rdram, payload + 0x10) & 0xffffu, read32(rdram, payload + 0x14),
-                                             read32(rdram, payload + 0x18));
+            const auto key = headerOf(rdram, payload);
             std::shared_ptr<const Mesh> best;
             uint32_t bestScore = 0, second = 0;
             if (const auto it = meshIndex().find(key); it != meshIndex().end())
                 for (uint32_t file : it->second)
                 {
-                    auto &mesh = loaded[file];
-                    if (!mesh)
-                        mesh = loadMesh(file);
+                    std::shared_ptr<const Mesh> mesh;
+                    {
+                        const CostTimer timer(Cost::Mesh);
+                        mesh = g_meshes.get(file);
+                    }
                     if (!mesh)
                         continue;
                     const uint32_t score = it->second.size() == 1 ? 1 : geometryScore(rdram, *mesh, payload);
@@ -1383,6 +1422,56 @@ namespace rotk
             material.clampV = batch.insideV;
         }
 
+        // Ten order-2 coefficients (1, xx, yy, zz, xy, xz, yz, x, y, z) seen through a matrix: out on n is in on M n, as
+        // 0x17c2f0 does it in place.
+        void turnLight(const float in[10][3], const float m[16], float out[10][3])
+        {
+            for (int c = 0; c < 3; ++c)
+            {
+                const float q[3][3] = {{in[1][c], in[4][c] * 0.5f, in[5][c] * 0.5f},
+                                       {in[4][c] * 0.5f, in[2][c], in[6][c] * 0.5f},
+                                       {in[5][c] * 0.5f, in[6][c] * 0.5f, in[3][c]}};
+                const auto form = [&](int a, int b)
+                {
+                    float sum = 0.0f;
+                    for (int i = 0; i < 3; ++i)
+                        for (int j = 0; j < 3; ++j)
+                            sum += m[a * 4 + i] * q[i][j] * m[b * 4 + j];
+                    return sum;
+                };
+                out[0][c] = in[0][c];
+                out[1][c] = form(0, 0);
+                out[2][c] = form(1, 1);
+                out[3][c] = form(2, 2);
+                out[4][c] = 2.0f * form(0, 1);
+                out[5][c] = 2.0f * form(0, 2);
+                out[6][c] = 2.0f * form(1, 2);
+                for (int a = 0; a < 3; ++a)
+                    out[7 + a][c] = m[a * 4] * in[7][c] + m[a * 4 + 1] * in[8][c] + m[a * 4 + 2] * in[9][c];
+            }
+        }
+
+        // The context's second light (0x17c580): with mode 0x10000 it hangs on the camera, turned by the view matrix, over
+        // the world's (the character screens: nothing else lights them); without it both are turned by the clip matrix.
+        void addSecondLight(const uint8_t *rdram, uint32_t g, uint32_t rc, uint32_t mode, float lighting[10][3])
+        {
+            const uint32_t second = read32(rdram, g + kSkinSecond);
+            if (!second)
+                return;
+            const bool camera = (mode & 0x10000u) != 0;
+            const uint32_t matrix = camera ? read32(rdram, rc + 0x10) + 0x40 : rc + 0x260;
+            float m[16], in[10][3], turned[10][3];
+            for (uint32_t i = 0; i < 16; ++i)
+                m[i] = readFloat(rdram, matrix + i * 4);
+            for (uint32_t k = 0; k < 10; ++k)
+                for (uint32_t c = 0; c < 3; ++c)
+                    in[k][c] = readFloat(rdram, second + k * 16 + c * 4) + (camera ? 0.0f : lighting[k][c]);
+            turnLight(in, m, turned);
+            for (uint32_t k = 0; k < 10; ++k)
+                for (uint32_t c = 0; c < 3; ++c)
+                    lighting[k][c] = turned[k][c] + (camera ? lighting[k][c] : 0.0f);
+        }
+
         void drawSkin(const uint8_t *rdram, uint32_t node, bool shadowPass)
         {
             if (!intoFrame(rdram))
@@ -1485,6 +1574,8 @@ namespace rotk
             for (uint32_t k = 0; k < 10; ++k)
                 for (uint32_t c = 0; c < 3; ++c)
                     in.lighting[k][c] = readFloat(rdram, g + k * 16 + c * 4);
+            if (g_characterDraw)
+                addSecondLight(rdram, g, rc, mode, in.lighting);
             in.fade = fixFade ? 0x80u : fade;
             for (const Batch &batch : n->batches)
             {
@@ -2271,17 +2362,97 @@ namespace rotk
             ctx->pc = ra;
         }
 
+        // 0x1392f0(from, to, bytes): unpacks a scene pack's block (docs/RECOMP_NOTES.md, Scene packs). A load unpacks
+        // megabytes within one vblank. The copies keep the game's order (sixteen bytes, or eight, read before they are
+        // written), which shows where a copy overlaps itself.
+        void unpackBlock(uint8_t *rdram, uint32_t from, uint32_t to, uint32_t bytes)
+        {
+            const auto byte = [&](uint32_t at) -> uint8_t & { return rdram[at & kMask]; };
+            const auto copy = [&](uint32_t &d, uint32_t &s, uint32_t n)
+            {
+                uint8_t piece[16];
+                std::memcpy(piece, rdram + (s & kMask), n);
+                std::memcpy(rdram + (d & kMask), piece, n);
+                d += n;
+                s += n;
+            };
+            const uint32_t end = to + bytes;
+            while (to < end)
+            {
+                const uint32_t word = byte(from) << 8 | byte(from + 1);
+                from += 2;
+                if ((word & 0x8800u) == 0x8800u)
+                {
+                    if (const uint32_t low = (word >> 12) & 7u; low == 0) // bytes as they are
+                    {
+                        const uint32_t n = word & 0x7ffu;
+                        std::memmove(rdram + (to & kMask), rdram + (from & kMask), n);
+                        from += n;
+                        to += n;
+                    }
+                    else // one byte repeated
+                    {
+                        const uint32_t n = (word & 0xffu) + 3;
+                        std::memset(rdram + (to & kMask), byte(to - (low | ((word >> 5) & 0x38u))), n);
+                        to += n;
+                    }
+                    continue;
+                }
+                uint32_t n = (word >> 12) & 7u;
+                if (n == 7)
+                    n += byte(from++);
+                n += 3;
+                uint32_t s = to - (word & 0xfffu);
+                if (word & 0x8000u) // backwards
+                {
+                    s += 2;
+                    for (; n >= 8; n -= 8, to += 8, s -= 8)
+                    {
+                        uint8_t piece[8];
+                        for (uint32_t i = 0; i < 8; ++i)
+                            piece[i] = byte(s - i);
+                        std::memcpy(rdram + (to & kMask), piece, 8);
+                    }
+                    for (; n; --n)
+                        byte(to++) = byte(s--);
+                    continue;
+                }
+                if (to & s & 1u)
+                    copy(to, s, 1), --n;
+                const bool even = ((to | s) & 1u) == 0;
+                const uint32_t piece = even ? 16 : 8;
+                for (; n >= piece; n -= piece)
+                    copy(to, s, piece);
+                for (; even && n >= 2; n -= 2)
+                    copy(to, s, 2);
+                for (; n; --n)
+                    copy(to, s, 1);
+            }
+        }
+        void unpack(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t from = ctx->r[4].uw[0], to = ctx->r[5].uw[0], bytes = ctx->r[6].uw[0];
+            (void)rt;
+            unpackBlock(rdram, from, to, bytes);
+            ret(ctx);
+        }
+
         // 0x13ecd0(payload): makes a loaded mesh resource's nodes.
         void createMesh(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
-            const uint32_t ra = ctx->r[31].uw[0];
+            const uint32_t ra = ctx->r[31].uw[0], payload = ctx->r[4].uw[0];
             callOriginal(func_0x13ecd0, rdram, ctx, rt);
             ctx->pc = ra;
             forgetMeshes();
+            wantMeshes(rdram, payload);
         }
     }
 
-    void flushDraws() { drawQueue().flush(); }
+    void flushDraws()
+    {
+        const CostTimer timer(Cost::Draw);
+        drawQueue().flush();
+    }
 
     void threeDState(bozo::state::Archive &archive)
     {
@@ -2311,5 +2482,6 @@ namespace rotk
         registry.registerFunction(0x1fd300, characterDraw<func_0x1fd300>);
         registry.registerFunction(0x1be130, characterDraw<func_0x1be130>);
         registry.registerFunction(0x13ecd0, createMesh);
+        registry.registerFunction(0x1392f0, unpack);
     }
 }
