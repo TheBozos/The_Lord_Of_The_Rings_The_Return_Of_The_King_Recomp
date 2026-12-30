@@ -12,4 +12,4 @@ fi
 cmake -S "$ROOT" -B "$GAME_BUILD" -G Ninja -DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DROTK_WINDOW="${ROTK_WINDOW:-ON}" \
     ${ROTK_SYSTEM_FFMPEG:+-DROTK_FFMPEG_ROOT=}
 targets=(rotk-headless); [ "${ROTK_WINDOW:-ON}" = ON ] && targets+=(rotk)
-cmake --build "$GAME_BUILD" --target "${targets[@]}" -j "$JOBS"
+nice -n 6 cmake --build "$GAME_BUILD" --target "${targets[@]}" -j "$JOBS"

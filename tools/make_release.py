@@ -1635,7 +1635,7 @@ def main():
     ap.add_argument('--publish-only', action='store_true', help='the draft from a release already made in --out (the '
                     'zips and RELEASE_NOTES.md of this version): the release workflow checks the zip in between')
     ap.add_argument('--keep-work', action='store_true', help='keep <out>/work (the launcher build)')
-    ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
+    ap.add_argument('--jobs', type=int, default=min(8, os.cpu_count() or 4))
     ap.add_argument('--allow-missing-changelog', action='store_true', help='a test build: a placeholder when '
                     'CHANGELOG.md has no section for the version (never for a real release)')
     ap.add_argument('--check-changelog', action='store_true', help='only print CHANGELOG.md\'s section for the version '

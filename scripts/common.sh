@@ -6,7 +6,7 @@ export PATH="/c/msys64/ucrt64/bin:$HOME/.local/share/mise/shims:$PATH"
 GAME_DIR="$ROOT/game"
 ELF="$GAME_DIR/SLUS_207.70"
 GAME_BUILD="${GAME_BUILD:-$ROOT/build/bozo}"
-JOBS="${JOBS:-$(nproc)}"
+JOBS="${JOBS:-$(n=$(nproc); echo $((n < 8 ? n : 8)))}"   # 8 at most: each compiler takes memory
 
 # Native executables carry .exe on Windows (MSYS2).
 EXE=""

@@ -1098,7 +1098,7 @@ def main():
     ap.add_argument('--work', help='scratch folder for the FFmpeg build and the archives (default: next to --out)')
     ap.add_argument('--only', choices=STEPS, action='append', help='run only these steps')
     ap.add_argument('--zip', help='also write the kit as this .zip')
-    ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
+    ap.add_argument('--jobs', type=int, default=min(8, os.cpu_count() or 4))
     ap.add_argument('--install-packages', action='store_true', help='only install the pinned MSYS2 packages '
                     '(tools/build_kit_packages.json) into --msys with pacman -U, their files SHA-256 checked')
     ap.add_argument('--install-dry-run', action='store_true', help='with --install-packages: pacman --print only')

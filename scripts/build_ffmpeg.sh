@@ -47,7 +47,7 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) target=(--target-os=mingw32 --enable
         --disable-swresample --disable-swscale --enable-avcodec --enable-avutil \
         --enable-decoder=mpeg2video,ipu --enable-parser=mpegvideo,ipu --disable-x86asm > "$WORK/configure.log" 2>&1 ||
         { tail -20 "$WORK/configure.log"; exit 1; }
-    make -j "$JOBS" > "$WORK/make.log" 2>&1 || { tail -30 "$WORK/make.log"; exit 1; }
+    nice -n 6 make -j "$JOBS" > "$WORK/make.log" 2>&1 || { tail -30 "$WORK/make.log"; exit 1; }
     make install > "$WORK/install.log" 2>&1 || { tail -20 "$WORK/install.log"; exit 1; }
 )
 cp "$src/COPYING.LGPLv2.1" "$PREFIX/"
