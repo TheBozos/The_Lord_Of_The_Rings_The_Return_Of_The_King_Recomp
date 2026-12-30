@@ -4,7 +4,7 @@
 
 # The_Lord_Of_The_Rings_The_Return_Of_The_King_Recomp
 
-**A native PC port of *The Lord of the Rings: The Return of the King* (NTSC-U, `SLUS-20770`), made by statically recompiling the game's PlayStation 2 code to C++. Windows first; Linux later.**<br>
+**A native PC port of *The Lord of the Rings: The Return of the King* (NTSC-U, `SLUS-20770`), made by statically recompiling the game's PlayStation 2 code to C++. For Windows and Linux.**<br>
 Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own toolchain: the game's EE code recompiled to C++, every library and kernel call it makes answered by native code. No PS2 hardware model at any level: no GS, VU, VIF/GIF, DMA, IOP or SPU2.
 
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-1b8cff)
@@ -27,9 +27,16 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 
 1. Download the latest version from the [releases](https://github.com/TheBozos/The_Lord_Of_The_Rings_The_Return_Of_The_King_Recomp/releases/latest):
    `ROTK_Recomp-<version>-bozo.zip` for Windows, `ROTK_Recomp-<version>-linux.tar.gz` for Linux. The release page gives the
-   SHA-256 to check, and what to install first on Linux (a compiler, FFmpeg and a few libraries).
+   SHA-256 to check, and what to install first on Linux (a compiler, FFmpeg and a few libraries). On a Steam Deck, or to
+   install nothing, take `ROTK_Recomp-<version>-x86_64.AppImage` instead (below).
 2. Extract it anywhere except Program Files, with about 15 GB free, and start **ROTK Launcher.exe** (`rotk-launcher` on Linux).
 3. Select your own disc image, **Prepare the game** (once, on your PC), then **Play**.
+
+**Steam Deck, or Linux without installing packages.** The AppImage is the same Linux version with the compiler and
+everything else the build needs inside. Put it in a folder with about 15 GB free (on a Steam Deck, in Desktop Mode), make
+it executable (`chmod +x`, or its Properties) and open it: it unpacks `ROTK_Recomp_Bozo/` beside itself, once, and starts
+the launcher. For Gaming Mode, add the AppImage to Steam as a non-Steam game with `--play` as its launch options. It has
+not been tried on a real Steam Deck yet.
 
 The launcher is in English and French, and offers updates. [CHANGELOG.md](CHANGELOG.md) says what each version holds.
 
@@ -104,6 +111,8 @@ All from this port, running natively in 16:9 unless noted.
 | Players' packages for Windows and Linux, with a launcher | ✅ |
 | Quit Game, in the main menu and in the pause menu | ✅ |
 | Linux build (WSL Ubuntu 26.04, GCC 15): the game's memory identical to Windows' on six routes, its pictures within rounding | ✅ |
+| AppImage that brings its compiler, for the Steam Deck and other Linux systems (built and run in containers) | ✅ |
+| AppImage on a real Steam Deck | ⏳ |
 | Linux on a real desktop, with a graphics card and sound | ⏳ |
 
 ✅ works · 🔧 in progress · ⏳ not done yet. Online play is out of scope: the menu's entry answers that no network adaptor is
@@ -129,7 +138,8 @@ See [docs/RECOMP_NOTES.md](docs/RECOMP_NOTES.md) for how the port is made and wh
 ## Credits
 
 Made by The Bozos (boubou666, Arzaroth) on [BozoEngine](https://github.com/TheBozos/BozoEngine), with
-code adapted from their port of *The Third Age*, which shares this game's engine and file formats. *The Lord of the Rings: The Return of the King* belongs to its
+code adapted from their port of *The Third Age*, which shares this game's engine and file formats. The AppImage is made by
+BozoEngine's `tools/appimage`, after SylphiaWindy's AppImage of VP2S_Recomp (MIT). *The Lord of the Rings: The Return of the King* belongs to its
 publisher and developer; this project contains none of their files.
 
 ## License

@@ -1,0 +1,8 @@
+{
+  "name": "ROTK_Recomp",
+  "title": "The Lord of the Rings: The Return of the King",
+  "launcher": "rotk-launcher",
+  "play": "game/play_rotk.sh",
+  "icon": "source/launcher/rotk.ico",
+  "engine_commit": "75489139ff0d7af7507f8e3fbbec667fae245148"
+}

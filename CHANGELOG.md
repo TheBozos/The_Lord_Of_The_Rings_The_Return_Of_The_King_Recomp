@@ -4,7 +4,10 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-30
+
 ### Added
+- **An AppImage for the Steam Deck** and other Linux systems, `ROTK_Recomp-<version>-x86_64.AppImage`: the Linux version with the compiler and everything else the build needs inside, so nothing has to be installed. It unpacks beside itself once, then opens the launcher; with `--play` it starts the game, for Steam's Gaming Mode. It has not been tried on a real Steam Deck yet. After SylphiaWindy's AppImage of VP2S.
 - Every level has now been played from its start to its end, by an automatic player with infinite health, infinite missiles and perfect attacks. Nothing in the port stopped a level from being finished.
 - For developers: `--remote`, by which another program plays the headless game, and the automatic player itself (`tools/play`).
 
@@ -12,6 +15,7 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 - The characters you can choose were black shapes on the character screen, and on the upgrade screen. They are lit, as on a console; the locked ones stay dark.
 - The game stopped for up to a second when a level began, and the sound broke up with it: the port's textures and models are now read ahead, in the background.
 - The dotted line above the leaf in the menus is gone.
+- Linux: the launcher only started on the newest distributions (it asked for glibc 2.43). It now starts from glibc 2.28 on: Ubuntu 20.04, Debian 11, SteamOS and anything newer.
 
 ## [0.1.0] - 2026-12-27
 
