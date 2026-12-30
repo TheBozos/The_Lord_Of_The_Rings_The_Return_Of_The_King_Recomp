@@ -1,0 +1,85 @@
+# The Linux downloads, ROTK_Recomp-<version>-linux.tar.gz and ROTK_Recomp-<version>-x86_64.AppImage (with its sources),
+# made by scripts/make_linux_release.sh of the commit and checked without a disc: no game file is here or in them. They
+# are the run's artifact; the release itself is made by hand with tools/make_release.py --publish-only. After TMB_Recomp's.
+name: Linux package
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      WORK: ${{ github.workspace }}/../rotk
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q squashfs-tools binutils
+          echo "VERSION=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_ENV"
+          echo "TOOL=$(sha256sum tools/appimage.json | cut -c1-20)" >> "$GITHUB_ENV"
+
+      - name: Cache the AppImage's compiler set
+        uses: actions/cache@v4
+        with:
+          path: /var/tmp/bozo-appimage
+          key: rotk-appimage-toolset-${{ env.TOOL }}
+
+      - name: Make the archive and the AppImage
+        run: bash scripts/make_linux_release.sh "$WORK/release"
+
+      - name: Check them
+        run: |
+          set -eu
+          rel=$(cd "$WORK/release" && pwd)
+          python3 tools/make_release.py --verify-zip "$rel/ROTK_Recomp-$VERSION-linux.tar.gz"
+          t="$rel/../smoke/App Jérôme"
+          mkdir -p "$t/user"
+          t=$(cd "$t" && pwd)
+          cp "$rel/ROTK_Recomp-$VERSION-x86_64.AppImage" "$t/"
+          export PS2X_USER_DIR="$t/user" APPIMAGE_EXTRACT_AND_RUN=1
+          "$t/ROTK_Recomp-$VERSION-x86_64.AppImage" --version
+          # Its compiler, with nothing of the system's: C++, a library SDL reads, the kit's FFmpeg, a program that runs.
+          kit="$t/ROTK_Recomp_Bozo/kit"
+          tools="$kit/toolchain"
+          mkdir "$t/probe"
+          cat > "$t/probe/p.cpp" <<'EOF'
+          #include <X11/Xlib.h>
+          #include <iostream>
+          extern "C" {
+          #include <libavcodec/avcodec.h>
+          }
+          int main() {
+              std::cout << "compiled " << __VERSION__ << std::endl;
+              return !(avcodec_find_decoder(AV_CODEC_ID_IPU) && avcodec_find_decoder(AV_CODEC_ID_MPEG2VIDEO));
+          }
+          EOF
+          cat > "$t/probe/CMakeLists.txt" <<'EOF'
+          cmake_minimum_required(VERSION 3.21)
+          project(p CXX)
+          find_package(PkgConfig REQUIRED)
+          pkg_check_modules(P REQUIRED x11 wayland-client egl libpipewire-0.3)
+          add_executable(p p.cpp)
+          target_include_directories(p PRIVATE "${KIT}/ffmpeg/include")
+          target_link_libraries(p PRIVATE "${KIT}/ffmpeg/lib/libavcodec.a" "${KIT}/ffmpeg/lib/libavutil.a")
+          EOF
+          env -i PATH="$tools/bin" HOME="$t" "$tools/bin/cmake" -S "$t/probe" -B "$t/probe/b" -G Ninja -DKIT="$kit" \
+            -DCMAKE_TOOLCHAIN_FILE="$tools/bozo_toolchain.cmake" -DCMAKE_MAKE_PROGRAM="$tools/bin/ninja"
+          env -i PATH="$tools/bin" HOME="$t" "$tools/bin/cmake" --build "$t/probe/b"
+          "$t/probe/b/p"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ROTK_Recomp-${{ env.VERSION }}-linux
+          path: ${{ github.workspace }}/../rotk/release/ROTK_Recomp-${{ env.VERSION }}-*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
