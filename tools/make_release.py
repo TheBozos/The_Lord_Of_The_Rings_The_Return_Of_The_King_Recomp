@@ -986,6 +986,11 @@ class Release:
         for p in (appimage, appimage + '-sources.tar') if appimage else ():  # its licences ask for the sources
             if not (os.path.isfile(p) and os.path.isfile(p + '.sha256') and sha256_matches(p)):
                 raise ReleaseError('%s is missing or does not match its .sha256' % p)
+        with open(os.path.join(self.out, 'RELEASE_NOTES.md'), encoding='utf-8') as f:
+            notes = f.read()
+        for p in (linux, appimage):
+            if p and sha256_of_file_record(p) not in notes:
+                raise ReleaseError('RELEASE_NOTES.md has another hash for %s: the notes were written before it' % os.path.basename(p))
         self.publish()
 
     def main(self):
