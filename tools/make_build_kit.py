@@ -15,7 +15,7 @@ The kit (rotk_build uses it when it sits in <ROTK_Recomp>/kit or next to the ROT
                libraries, old / Store / API-set import libraries, the CMake GUI and tests), plus the DLLs the kept
                programs load. The folder keeps MSYS2's name: GCC finds its sysroot as <bin>/../../ucrt64.
   ffmpeg/      FFmpeg (official release tarball, pinned, SHA-256 checked) configured LGPL-only with nothing but the
-               MPEG-2 video decoder, the MPEG video parser, avcodec and avutil (BozoEngine's libmpeg uses no swscale),
+               MPEG-2 video and IPU decoders and their parsers, avcodec and avutil (BozoEngine's libmpeg uses no swscale),
                built static with the kit's compiler (configure in MSYS2's sh; the objects through Ninja, the list read
                from FFmpeg's Makefiles)
   deps/        <name>-src: the FetchContent sources BozoEngine's CMake files pin (the same release archives, the same
@@ -733,7 +733,7 @@ class Kit:
             'layout': {
                 'ucrt64': 'the toolchain: GCC, binutils, mingw-w64, winpthreads, CMake, Ninja (MSYS2 UCRT64 '
                           'packages, pruned)',
-                'ffmpeg': 'static FFmpeg: avcodec (mpeg2video decoder, mpegvideo parser), avutil',
+                'ffmpeg': 'static FFmpeg: avcodec (mpeg2video and ipu decoders, mpegvideo and ipu parsers), avutil',
                 'deps': '<name>-src FetchContent sources: sdl3 (SDL 3.4.20), imgui (Dear ImGui b1bcb12a)',
                 'python': 'Windows embeddable Python',
                 'sources': 'FFmpeg source tarball',
@@ -802,7 +802,7 @@ FFMPEG_CONFIGURE = [
     '--disable-everything', '--disable-autodetect', '--disable-network',
     '--disable-avdevice', '--disable-avformat', '--disable-avfilter', '--disable-swresample', '--disable-swscale',
     '--enable-avcodec', '--enable-avutil',
-    '--enable-decoder=mpeg2video', '--enable-parser=mpegvideo',
+    '--enable-decoder=mpeg2video,ipu', '--enable-parser=mpegvideo,ipu',  # ipu: the title and loading pictures
     '--enable-w32threads', '--disable-x86asm',
 ]
 

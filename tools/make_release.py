@@ -517,6 +517,9 @@ class Release:
             for name, info in m['toolchain']['msys2_packages'].items():
                 if pinned.get(name) != info['version']:
                     wrong.append('%s %s (pinned %s)' % (name, info['version'], pinned.get(name, 'none')))
+        # Without it the title screen's and the loading screens' pictures are black (0.1.0's Windows package).
+        if not any(c.startswith('--enable-decoder=') and 'ipu' in c.split('=')[1].split(',') for c in m['ffmpeg']['configure']):
+            wrong.append('ffmpeg without the ipu decoder')
         if wrong:
             raise ReleaseError('the kit does not match this commit\'s pins (%s): make a new kit (make_build_kit.py)'
                                % ', '.join(wrong))

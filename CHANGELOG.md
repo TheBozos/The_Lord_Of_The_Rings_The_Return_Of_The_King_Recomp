@@ -14,6 +14,7 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 ### Fixed
 - The characters you can choose were black shapes on the character screen, and on the upgrade screen. They are lit, as on a console; the locked ones stay dark.
 - The game stopped for up to a second when a level began, and the sound broke up with it: the port's textures and models are now read ahead, in the background.
+- Windows: the picture behind the title screen, and the game's other still pictures, were black in the downloaded version.
 - The dotted line above the leaf in the menus is gone.
 - Linux: the launcher only started on the newest distributions (it asked for glibc 2.43). It now starts from glibc 2.28 on: Ubuntu 20.04, Debian 11, SteamOS and anything newer.
 
