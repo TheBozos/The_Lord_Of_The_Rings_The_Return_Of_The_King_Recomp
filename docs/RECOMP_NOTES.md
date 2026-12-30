@@ -336,3 +336,14 @@ asks for those volumes itself (`ROTK_VOICE_TRACE`), so this is taken to be the c
 
 - Options shows difficulty Easy when opened from the main menu after Exit To Menu, Normal from the pause menu. Possibly the
   game's own reset.
+
+## Packaging findings (0.1.1)
+
+- **AppImage**: `tools/appimage.json` pins the BozoEngine commit whose `tools/appimage` makes it; `scripts/make_linux_release.sh`
+  runs in `.github/workflows/linux-package.yml` (by hand, and on `v*` tags). The Linux launcher is built with the AppImage's
+  toolset, so it asks for glibc 2.28 at most; 0.1.0's, built on Ubuntu 26.04, asked for 2.43. `tools/make_release.py` refuses
+  one that asks for more than 2.35.
+- **IPU decoder**: the title screen and the other still pictures are IPU data. 0.1.0's Windows kit had an FFmpeg without the
+  `ipu` decoder and parser, so they were black there and only there. `tools/make_release.py` refuses such a kit.
+- **Not tried yet**: a full build from a disc with the AppImage, and the game on a real Steam Deck.
+- **To do**: `tools/rotk_build.py` starts one compiler per processor thread whatever the memory; limit it by free memory.
