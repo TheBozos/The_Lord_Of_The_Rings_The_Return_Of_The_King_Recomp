@@ -78,7 +78,7 @@ jobs:
           # As RecompLauncher takes it: unpacked, not run, and without the system's compiler.
           mkdir "$t/unpacked"
           (cd "$t/unpacked" && "$t/ROTK_Recomp-$VERSION-x86_64.AppImage" --appimage-extract > /dev/null)
-          echo "not a disc" > "$t/not_a_disc.iso"
+          head -c 1000000 /dev/zero > "$t/not_a_disc.iso"
           python3 tools/check_recomplauncher.py "$t/unpacked/squashfs-root" "$t/not_a_disc.iso"
 
       - uses: actions/upload-artifact@v4
