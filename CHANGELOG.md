@@ -4,6 +4,10 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Added
+- Every level has now been played from its start to its end, by an automatic player with infinite health, infinite missiles and perfect attacks. Nothing in the port stopped a level from being finished.
+- For developers: `--remote`, by which another program plays the headless game, and the automatic player itself (`tools/play`).
+
 ## [0.1.0] - 2026-12-27
 
 The first version. Built on your PC from your own copy of the North American disc (SLUS-20770).

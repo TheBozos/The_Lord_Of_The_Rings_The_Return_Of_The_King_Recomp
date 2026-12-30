@@ -9,6 +9,7 @@
 #include "rotk_audio.h"
 #include "rotk_functions.h"
 #include "rotk_port.h"
+#include "rotk_remote.h"
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -116,6 +117,7 @@ int main(int argc, char **argv)
     // The game waits for EA's sound driver (compiled, rotk_audio.cpp) to answer commands before its first frame.
     options.advanceLibrariesWhileStalled = true;
     bool window = false;
+    bool remote = false; // --remote: another program plays (rotk_remote.h)
     bool hidden = false; // --hidden: a test in real time, nothing shown and nothing of the player's settings used
 #ifdef ROTK_WITH_WINDOW
     window = true;
@@ -171,6 +173,8 @@ int main(int argc, char **argv)
             player = std::stoi(argv[++i]);
         else if (a == "--hidden")
             hidden = true;
+        else if (a == "--remote")
+            remote = true;
         else if (a == "--headless")
             window = false;
 #ifdef ROTK_WITH_WINDOW
@@ -188,14 +192,14 @@ int main(int argc, char **argv)
             std::fprintf(stderr, "Usage: rotk [--frames N] [--headless] [--hidden] [--elf FILE] [--iso FILE] [--symbols FILE]\n"
                                  "            [--card-dir DIR] [--pad-script FILE] [--pad-script2 FILE] [--dump-ram FILE] [--record-audio FILE]\n"
                                  "            [--capture-dir DIR] [--capture-frame N] [--window-size WxH] [--fullscreen] [--skip-movies] [--game-option NAME]\n"
-                                 "            [--level N] [--player N] [--win-at FRAME]\n"
+                                 "            [--level N] [--player N] [--win-at FRAME] [--remote]\n"
                                  "            [--profile-io] [--load-state FILE] [--save-state FILE --save-state-at FRAME]\n");
             return a == "--help" ? 0 : 2;
         }
     }
 
     rotk::setFirstLevel(level, player);
-    const bool scripted = !options.padScript.empty();
+    const bool scripted = !options.padScript.empty() || remote;
     const auto fail = [&](const std::string &message)
     {
         std::fprintf(stderr, "%s\n", message.c_str());
@@ -286,8 +290,13 @@ int main(int argc, char **argv)
         windowOptions.onPresented = [&](uint64_t publishes) { presented.store(publishes, std::memory_order_release); };
     }
 #endif
+    rotk::RemotePad remotePad(host);
+    if (remote)
+        host.libraries().pad.input = &remotePad;
     host.onFrame = [&](uint64_t f, const R5900Context *ctx)
     {
+        if (remote)
+            remotePad.frame(f);
         if (rotk::takeQuitRequest()) // Quit Game, confirmed in the game's menus
             host.requestStop();
         pacer.frameEnd();
@@ -301,7 +310,7 @@ int main(int argc, char **argv)
             hold(presented, bozo::render::Renderer::instance().publishes());
         if (std::binary_search(holdAt.begin(), holdAt.end(), f + 1))
             hold(captured, f + 1);
-        if (f % 60 == 0)
+        if (f % 60 == 0 && !remote)
             std::printf("[rotk] frame=%llu pc=%x cycles=%llu\n", (unsigned long long)f, ctx->pc, (unsigned long long)d.now());
     };
 #ifdef ROTK_WITH_WINDOW

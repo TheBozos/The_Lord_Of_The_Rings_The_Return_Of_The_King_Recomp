@@ -93,7 +93,8 @@ All from this port, running natively in 16:9 unless noted.
 | Menus, text, HUD and stills drawn natively | ✅ |
 | 3D: levels, characters, shadows, particles, trails | ✅ |
 | Every level starts and runs (18, about 45 seconds each) | ✅ |
-| Every level played from start to end | ⏳ |
+| Every level played from start to end (all 17, by an automatic player with the cheats on) | ✅ |
+| Every level played from start to end by hand, without cheats | ⏳ |
 | Memory-card saves: save, load, results, upgrades | ✅ |
 | Co-op with two pads | ✅ |
 | Widescreen and ultrawide, the HUD follows | ✅ |

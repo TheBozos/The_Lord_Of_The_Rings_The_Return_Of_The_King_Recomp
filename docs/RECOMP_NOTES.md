@@ -181,6 +181,78 @@ drop when the engine takes the byte form.
 - Unlocking: 0x25a7e0 answers "everything unlocked" (record 0x31a550, byte 0). 0x235d70 says whether a level is open to a
   character, 0x2357b0 whether it was completed.
 
+## Actors, triggers and scripts of a level
+
+Read in memory while a level was played by `tools/play/rotk_play.py`, and in the level packs.
+
+- Actors are a linked list: head gp+0x4654 (0x2adac4), next +0x60, previous +0x64. Actor: matrix +0x00, place +0x30, +0x74 its id
+  (its name is in the pack's `Cnam`), +0x78 type, +0x7a team (99 players, 98 companions), +0x90 health, +0x8c flags (0x1 hidden, 0x2 cannot be
+  hurt: 0x19bed0 tests it before dealing damage).
+- The camera the stick is measured against is the matrix at 0x2ac1a0 (its first row is the camera's left): steering by it goes
+  where intended in every level; steering by the drawing camera (RC) does not in levels 1 to 3.
+- `Cact` lists a level's actors: size, id, class, place at +0x10. Classes: 1000 spawner, 2100 target, 2701 counter, 2703 timer,
+  2800 trigger, 2801 a trigger with a light on the ground (an action), 10 ladders and ropes, 17 catapults and ballistas, 27 cranks and bells.
+- Triggers in memory: a record holds the callbacks 0x1e5260 (inside) and 0x1e5770 (outside) at +4; place +0x20, radius +0x30, and
+  *(record+0x10) points to the trigger: +0x08 above 0 when on, +0x20 flags (bit 0 off, 0x10 needs the action button), +0x24 class,
+  +0x26 whom it answers (0 type, 1 id, 2 team), +0x28 which, +0x38 the frame it last fired.
+- `RPNS` holds the compiled scripts as words: 1 and a float, 2 and a string, 400 sends a message, 500 sends it after a delay. A message
+  is target, kind, message, arguments. To the game (kind 2000): "1 1" wins the level, "1 0" loses it, "47 n" sets restart point n,
+  "8 n / 13 1 / 0 0" goes on to level n (King of the Dead -> Paths of the Dead's end, Cirith Ungol -> its last fight). 100 a spawner on or off, 1500 502 a trigger.
+- `coll` holds the ground: triangles of 96 bytes (three corners, a box, the normal at +0x50), their place at +0x6c, their number at +0x70.
+- State (gp-0x3074) 0 play, 2 results, 3 upgrades, 6 save, 0xd30 and 0xd33 the mission was lost, with its question.
+
+- Trigger flag 0x100 (+0x20) asks for the kick (circle): `CHladTrig01` of Top of the Wall fires with circle from any side, with no other button.
+- Ladders (type 10): +0x100 the start, +0x110 the step, +0x120 the exit, +0x130 the top rung; the stick is held all the way. Flag 0x4000 is
+  normal on them. The message "63 0" to an actor puts it away.
+- The charged shot (L1, about 20 frames, then cross held 60): 100 damage where a plain arrow does 20 (measured on the Witch-king).
+
+### What each level asks for
+
+From the scripts and from playing them. Level numbers are the game's (gp-0x30dc).
+
+- 3 Minas Tirith courtyard: catapults (`V_trig_cat_*`) on the troll and towers, the elephant's plates (type 81) then its body (79); five turns in
+  a row of `V_trig_GateWinchA_1`, the oil (`vtrig_oil_*`) being poured first; then down the ladder and out.
+- 4 Pelennor Fields: Merry (type 87) and Eowyn (70) must live. The Witch-king (100000 health) is beaten at 99625. He hovers about 410 frames, then
+  strikes; 100 damage in that time sends him off for about 3400 frames. Elephants: the shields (81), then the body (79), before they get through.
+- 5 Black Gate: the Mouth of Sauron first, then the champions (six count), with the companions kept alive.
+- 0, 1, 2, 8, 16, 17: fighting and walking on are enough.
+- 6 Road to Isengard: at the dam the Ent (type 80) works on `DamStrut` (type 81, 12000 health) while few attackers are about him; keep them off.
+- 7 Top of the Wall: kick the ladders down (`CHladTrig01` to `08`), 400 damage to each of `Siege01` to `04`, then the stairs down to the gate.
+- 9 Osgiliath: `PushBellPad`, over the roofs, `GatePad` turned to the end, out to the east.
+- 10 Shelob's Lair: a torch (type 15, R1 takes and throws) burns the web `WebBarrier_spider1`; Shelob is type 73 (320 health) while she fights, type 11 in
+  scenes. On the wall only missiles reach her.
+- 11 Cirith Ungol: `Retreat_Trigger` after 80 kills, `Ballista_trigger`, and the bridge falls 60 seconds later; goes on to 14.
+- 12 Crack of Doom: Gollum loses 100 of 600 only when knocked off the edge.
+- 14 Gorbag (type 61, 500 health): flag 2 is his guard; a war pike opens it for about 5 seconds.
+- 15 King of the Dead (type 77, 1600 health): cannot be hurt while his archers live; goes on to 2.
+
+### Every level played to its end
+
+`tools/play/rotk_play.py` played each of the 17 levels in one run from its start to its win (results screen, or the next level), headless, with
+infinite health, infinite missiles and perfect attacks (`--player` as below; 60 frames a second; "lost" counts missions lost on the way and
+taken up again at the checkpoint). It shows that the port lets every level be finished; it does not judge difficulty, sound or every picture.
+The player was still being improved between these runs, so a run today can take another way.
+
+| Level | Pack | Player | Frames | Lost |
+|---:|---|---:|---:|---:|
+| 0 | Hel01 | 3 | 28,775 | 0 |
+| 1 | Pat01 | 0 | 62,579 | 0 |
+| 2 | Pat03 | 0 | 17,533 | 0 |
+| 3 | Min02 | 3 | 80,299 | 0 |
+| 4 | Pel02 | 1 | 22,316 | 0 |
+| 5 | Bla01 | 0 | 34,437 | 1 |
+| 6 | Ise01 | 3 | 84,084 | 0 |
+| 7 | Min00 | 3 | 32,244 | 0 |
+| 8 | Min04 | 3 | 34,855 | 0 |
+| 9 | Osg01 | 4 | 26,776 | 0 |
+| 10 | She01 | 4 | 108,280 | 0 |
+| 11 | Cir00 | 4 | 48,319 | 0 |
+| 12 | Cra01 | 5 | 30,730 | 0 |
+| 14 | Cir01 | 4 | 17,208 | 0 |
+| 15 | Pat02 | 0 | 29,042 | 0 |
+| 16 | Pal01 | 3 | 77,091 | 0 |
+| 17 | Pal02 | 3 | 127,843 | 0 |
+
 ## Cheats
 
 `rotk_cheats.cpp`, off unless chosen, kept in `cheats.ini`: infinite health (0x198c90's damage is 0 for a player), infinite
