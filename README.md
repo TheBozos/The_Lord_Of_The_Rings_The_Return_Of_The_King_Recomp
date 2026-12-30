@@ -111,7 +111,8 @@ All from this port, running natively in 16:9 unless noted.
 | Players' packages for Windows and Linux, with a launcher | ✅ |
 | Quit Game, in the main menu and in the pause menu | ✅ |
 | Linux build (WSL Ubuntu 26.04, GCC 15): the game's memory identical to Windows' on six routes, its pictures within rounding | ✅ |
-| AppImage that brings its compiler, for the Steam Deck and other Linux systems (built and run in containers) | ✅ |
+| AppImage that brings its compiler, for the Steam Deck and other Linux systems: starts, and its compiler works | ✅ |
+| Building the game from a disc with the AppImage, start to finish | ⏳ |
 | AppImage on a real Steam Deck | ⏳ |
 | Linux on a real desktop, with a graphics card and sound | ⏳ |
 
