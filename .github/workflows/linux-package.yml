@@ -15,8 +15,6 @@ jobs:
   linux:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
-    env:
-      WORK: ${{ github.workspace }}/../rotk
     steps:
       - uses: actions/checkout@v4
 
@@ -25,6 +23,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q squashfs-tools binutils
           echo "VERSION=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_ENV"
+          echo "WORK=$RUNNER_TEMP/rotk" >> "$GITHUB_ENV"
           echo "TOOL=$(sha256sum tools/appimage.json | cut -c1-20)" >> "$GITHUB_ENV"
 
       - name: Cache the AppImage's compiler set
@@ -79,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ROTK_Recomp-${{ env.VERSION }}-linux
-          path: ${{ github.workspace }}/../rotk/release/ROTK_Recomp-${{ env.VERSION }}-*
+          path: ${{ runner.temp }}/rotk/release/ROTK_Recomp-${{ env.VERSION }}-*
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
