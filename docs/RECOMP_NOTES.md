@@ -330,7 +330,7 @@ asks for those volumes itself (`ROTK_VOICE_TRACE`), so this is taken to be the c
   statistics. The 30 to 80 ms frames left during a load are mostly the game's wait for its disc stream (0x155300), not work.
 - A player's report on 0.1.1: the scenery gone in most missions. Not reproduced. Taking a level's terrain files away gives that picture
   (characters on nothing), and 0.1.1 kept a failed read for the rest of the run without a word: `FileCache` now reads the file again
-  each second, and both an unread file and an unknown mesh are in the log. Looked at and found sound: levels played in real time at 60
+  each second, and both an unread file and an unknown mesh are in the log. Looked at and found sound: thirteen levels (4 to 12 and 14 to 17; 12 and 17 only their first minute) in real time at 60
   and 144 frames a second, deaths and restarts late in four levels, states loaded from one level to another.
 - The flat pale mist of Pat01 is the game's: PCSX2 shows the same at the same place (-145, 4 to -131, -7). `ROTK_NO_GLOWS=1` leaves
   the particles out, to see what is under them.
