@@ -114,6 +114,7 @@ All from this port, running natively in 16:9 unless noted.
 | AppImage that brings its compiler, for the Steam Deck and other Linux systems: starts, and its compiler works | ✅ |
 | Building the game from a disc with the AppImage, start to finish | ⏳ |
 | AppImage on a real Steam Deck | ⏳ |
+| Linux on a handheld with SteamOS (Ryzen Z1 Extreme): one player reports that 0.1.1 plays great; not tried by us | ✅ |
 | Linux on a real desktop, with a graphics card and sound | ⏳ |
 
 ✅ works · 🔧 in progress · ⏳ not done yet. Online play is out of scope: the menu's entry answers that no network adaptor is
