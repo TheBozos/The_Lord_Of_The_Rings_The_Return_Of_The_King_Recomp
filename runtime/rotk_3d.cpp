@@ -270,7 +270,10 @@ namespace rotk
             std::snprintf(name, sizeof(name), "/%05u.mesh", file);
             Bytes f;
             if (!f.open(meshDir() + name))
+            {
+                std::fprintf(stderr, "[rotk:3d] %s%s cannot be read: what it draws is missing until it can\n", meshDir().c_str(), name);
                 return nullptr;
+            }
             auto mesh = std::make_shared<Mesh>();
             char magic[4], type[5] = {};
             uint32_t version = 0, nodes = 0, index = 0, size = 0;
@@ -405,6 +408,7 @@ namespace rotk
             const auto key = headerOf(rdram, payload);
             std::shared_ptr<const Mesh> best;
             uint32_t bestScore = 0, second = 0;
+            bool unread = false;
             if (const auto it = meshIndex().find(key); it != meshIndex().end())
                 for (uint32_t file : it->second)
                 {
@@ -414,15 +418,20 @@ namespace rotk
                         mesh = g_meshes.get(file);
                     }
                     if (!mesh)
+                    {
+                        unread = true;
                         continue;
+                    }
                     const uint32_t score = it->second.size() == 1 ? 1 : geometryScore(rdram, *mesh, payload);
                     if (!best || score > bestScore)
                         second = bestScore, best = mesh, bestScore = score;
                     else
                         second = std::max(second, score);
                 }
-            if (!best && traceLevel() >= 1)
-                std::printf("[rotk:3d] frame %u: the mesh at %x (%u nodes, size %x, %u slots) is not converted\n", frame(rdram), payload,
+            if (unread) // not kept: the file is tried again (g_meshes keeps what was read)
+                return best.get();
+            if (!best)
+                std::fprintf(stderr, "[rotk:3d] frame %u: the mesh at %x (%u nodes, size %x, %u slots) is not converted\n", frame(rdram), payload,
                             std::get<0>(key), std::get<1>(key), std::get<2>(key));
             else if (traceLevel() >= 2)
                 std::printf("[rotk:3d] frame %u: mesh at %x is %s%s (%u blocks, the next best %u)\n", frame(rdram), payload, best->name.c_str(),
@@ -2231,7 +2240,8 @@ namespace rotk
             const uint32_t half = 1u - (rdram[(s + 0xaa) & kMask] & 1u); // the half that was filled last
             callOriginal(func_0x1491e0, rdram, ctx, rt);
             ctx->pc = ra;
-            if (!(read16(rdram, s + 0xde) & 0x2000u)) // its texture is not there yet
+            static const bool none = env("ROTK_NO_GLOWS") != nullptr; // a test: what is under them
+            if (!none && !(read16(rdram, s + 0xde) & 0x2000u)) // its texture is not there yet
                 drawGlow(rdram, s, half);
         }
 

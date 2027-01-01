@@ -92,17 +92,20 @@ namespace rotk
             ctx->pc = ra;
         }
         uint32_t g_winFrame = 0;
+        bool g_winNow = false;
     }
 
     void setWinFrame(uint32_t frame) { g_winFrame = frame; }
+    void winNow() { g_winNow = true; }
 
     // --win-at, for tests: at that frame sends the event a level's script ends it with, 0x1f61c0({class 2000, -, kEndLevel,
     // -> the arguments, -> the result}): argument 1.0 is won, 2.0 lost. Called at the frame's end, between two updates.
     void testEvents(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
     {
         static uint32_t frames = 0;
-        if (!g_winFrame || ++frames != g_winFrame)
+        if ((!g_winFrame || ++frames != g_winFrame) && !g_winNow)
             return;
+        g_winNow = false;
         constexpr uint32_t kMessage = 0x2c0e88 + 0x1a0, kArguments = kMessage + 0x20, kEndLevel = 1;
         write32(rdram, kMessage, 2000);
         write32(rdram, kMessage + 8, kEndLevel);

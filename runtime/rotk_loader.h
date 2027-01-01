@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -79,7 +80,8 @@ namespace rotk
     };
 
     // Files kept once read, by key. want() and get() are the game's thread's; get() reads the file itself when no thread
-    // has begun it, and waits for the one that has. `load` runs on any thread.
+    // has begun it, and waits for the one that has. `load` runs on any thread. A file that could not be read (another
+    // program holding it, a drive that was away) is tried again, at most once a second: it is not missing for good.
     template <typename Key, typename T> class FileCache
     {
     public:
@@ -99,6 +101,13 @@ namespace rotk
             if (!entry)
                 entry = std::make_shared<Entry>();
             entry->read(key, m_load);
+            if (!entry->value)
+                if (const auto now = std::chrono::steady_clock::now(); now >= entry->again)
+                {
+                    if (entry->again != std::chrono::steady_clock::time_point{})
+                        entry->value = m_load(key);
+                    entry->again = now + std::chrono::seconds(1);
+                }
             return entry->value;
         }
 
@@ -111,6 +120,7 @@ namespace rotk
             }
             std::once_flag once;
             std::shared_ptr<const T> value;
+            std::chrono::steady_clock::time_point again{}; // the game's thread's: when a file not read is next tried
         };
         Load m_load;
         std::unordered_map<Key, std::shared_ptr<Entry>> m_entries;

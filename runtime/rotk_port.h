@@ -165,6 +165,7 @@ namespace rotk
 
     void setFirstLevel(int level, int player); // for tests: --level N, --player N (-1: the game's own)
     void setWinFrame(uint32_t frame);          // for tests: --win-at FRAME
+    void winNow();                             // the same at the next frame (--remote: w)
     void testEvents(uint8_t *rdram, R5900Context *ctx, Runtime *rt);
     void setSkippableMovies(bool on);                   // START ends any movie, the opening ones too
     void addGameOption(const std::string &name);         // a switch of the game's own command line ("bypassintro")

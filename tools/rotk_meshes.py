@@ -801,6 +801,10 @@ def main():
     print('%d meshes, %.1f MiB, %d kinds of warning, %.0f s' % (len(index), total / 1048576.0, len(warnings), time.time() - t0))
     for m, c in warnings.most_common(8):
         print('  %d x %s' % (c, m))
+    failed = [m for m in warnings if m.startswith('FAILED')]
+    if failed or not index:  # never a game with holes in its scenery: the build stops here
+        os.remove(os.path.join(args.out, 'meshes.idx'))
+        sys.exit('%d meshes could not be converted: %s' % (len(failed), '; '.join(failed[:4]) or 'no .SCP archive in ' + args.game))
 
 
 if __name__ == '__main__':

@@ -1,6 +1,7 @@
 #pragma once
 #include "bozo/host/free_host.h"
 #include "bozo/libs/pad.h"
+#include "rotk_port.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -13,6 +14,7 @@ namespace rotk
     //   p <buttons, hex> <lx> <ly> <rx> <ry> <frames>   player 1's pad for that many frames (PadButton bits; sticks 0-255)
     //   o <the same>                                    player 2's, kept until changed; does not go on
     //   s <file> / l <file>                             saves / loads a state at the next safe point; does not go on
+    //   w                                               ends the level, won, at the next frame (as --win-at); does not go on
     //   q                                               ends the run (as does the end of the input)
     // The other program reads the game's memory in this process; it writes nothing there.
     class RemotePad final : public bozo::libs::PadInput
@@ -55,6 +57,8 @@ namespace rotk
                     host_.requestSave(line + 2);
                 else if (line[0] == 'l' && line[1] == ' ')
                     host_.requestLoad(line + 2);
+                else if (line[0] == 'w')
+                    winNow();
                 else if (line[0] == 'q')
                     break;
             }

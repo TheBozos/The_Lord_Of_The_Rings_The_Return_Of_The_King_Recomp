@@ -328,6 +328,12 @@ asks for those volumes itself (`ROTK_VOICE_TRACE`), so this is taken to be the c
   (its lowest 29 ms of 64). To repeat: `SDL_AUDIO_DRIVER=dummy ROTK_SLOW_TRACE=20 rotk --hidden --level N --skip-movies`.
 - `ROTK_SLOW_TRACE=MS` prints the frames that took the game's thread longer, with the port's costs, and the sound queue's
   statistics. The 30 to 80 ms frames left during a load are mostly the game's wait for its disc stream (0x155300), not work.
+- A player's report on 0.1.1: the scenery gone in most missions. Not reproduced. Taking a level's terrain files away gives that picture
+  (characters on nothing), and 0.1.1 kept a failed read for the rest of the run without a word: `FileCache` now reads the file again
+  each second, and both an unread file and an unknown mesh are in the log. Looked at and found sound: levels played in real time at 60
+  and 144 frames a second, deaths and restarts late in four levels, states loaded from one level to another.
+- The flat pale mist of Pat01 is the game's: PCSX2 shows the same at the same place (-145, 4 to -131, -7). `ROTK_NO_GLOWS=1` leaves
+  the particles out, to see what is under them.
 - `DiscAhead` reads the disc image ahead of the stream into the system's cache. Its effect is not measured (a cold disc image).
 - 0x1392f0, the packs' LZ, is native: the same bytes on every block of three levels (some 9,400), 2.8 times faster.
 - Tried without effect: the engine's `cd.driveTime` off (the same sound length, the same leap of the EE clock in a load).
