@@ -4,6 +4,8 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [0.1.2] - 2027-01-01
+
 ### Fixed
 - A part of the scenery whose file could not be read at that moment (held by another program, or a drive that was away) stayed missing until the game was restarted: the characters walked on nothing. The file is now read again until it can be, and the game's log names it. This may be what a player saw in 0.1.1; it has not been confirmed.
 - The build now stops with a message when a part of the scenery cannot be converted from the disc. It went on, and the game had a hole there.
