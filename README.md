@@ -46,7 +46,7 @@ The launcher is in English and French, and offers updates. [CHANGELOG.md](CHANGE
   game's 60, and widescreen: 16:10, 16:9, 21:9, 32:9 and 48:9. You see more of the scene at the sides, the HUD moves to the
   edges (or stays in the middle), and the menus stay in the middle.
 - **Cheats**, off by default: infinite health, infinite missiles, perfect attacks, more experience (x2, x5, x10), all levels
-  and characters unlocked.
+  and characters unlocked, and a light mist to see the ground on the Paths of the Dead (the original hides it too).
 - **Quit Game**, a row in the main menu and in the pause menu, asks first and closes the game.
 
 Also F5 / F7 to save and load a save state, F11 for full screen. Memory cards and settings are

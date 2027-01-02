@@ -21,7 +21,7 @@ namespace rotk
         constexpr uint32_t kRecords = 0x30e650;         // the campaign's three copies, 0x988 bytes each; copy 2 is the one being played
         constexpr uint32_t kPlayed = kRecords + 2 * 0x988;
 
-        constexpr const char *kKeys[kCheats] = {"infinite_health", "infinite_missiles", "perfect_attacks", "experience", "unlock_all"};
+        constexpr const char *kKeys[kCheats] = {"infinite_health", "infinite_missiles", "perfect_attacks", "experience", "unlock_all", "light_mist"};
         std::atomic<int> g_values[kCheats]{};
         std::string g_file;
         bool g_awarding = false; // inside 0x199b30
@@ -111,6 +111,7 @@ namespace rotk
             toggle(InfiniteHealth, "Hits no longer take health from the players.");
             toggle(InfiniteMissiles, "Arrows, axes and daggers never run out.");
             toggle(PerfectAttacks, "The attack meter stays full: every combo is a perfect one.");
+            toggle(LightMist, "Thinner mist, smoke and dust, to see the ground on the Paths of the Dead.");
             ui::heading("Progress");
             int index = 0;
             for (int i = 0; i < 4; ++i)
@@ -126,7 +127,7 @@ namespace rotk
 
     const char *cheatName(Cheat c)
     {
-        static const char *const names[kCheats] = {"Infinite health", "Infinite missiles", "Perfect attacks", "Experience", "Unlock levels and characters"};
+        static const char *const names[kCheats] = {"Infinite health", "Infinite missiles", "Perfect attacks", "Experience", "Unlock levels and characters", "Light mist"};
         return names[c];
     }
     int cheat(Cheat c) { return g_values[c].load(std::memory_order_relaxed); }

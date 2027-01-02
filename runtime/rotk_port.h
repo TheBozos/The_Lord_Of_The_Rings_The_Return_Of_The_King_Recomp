@@ -103,6 +103,7 @@ namespace rotk
         PerfectAttacks,
         Experience, // times 1, 2, 5 or 10
         UnlockAll,
+        LightMist,
         kCheats
     };
     constexpr int kExperience[] = {1, 2, 5, 10};

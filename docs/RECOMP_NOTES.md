@@ -338,6 +338,8 @@ asks for those volumes itself (`ROTK_VOICE_TRACE`), so this is taken to be the c
   reading out there. On the bridges near the end ((-91, -33) to (-112, -36), the emitters `Mist01c` to `f`) the mist is a flat pale blue that hides
   the ground; PCSX2 shows the same there, with its software renderer: the game's own. Scenery also whole in the port when level 15 goes on to
   level 2, and in eight losses in a row at the level's start. Not looked at: losses at its later restart points, an AMD graphics card.
+  The Light mist option (`light_mist`, with the cheats) thins blended `smoke*` particles in `drawGlow`: to 5 % what the level lays out
+  (+0x84 bit 1), to 30 % the rest (the dust of falling rocks). Off, nothing changes.
 - `DiscAhead` reads the disc image ahead of the stream into the system's cache. Its effect is not measured (a cold disc image).
 - 0x1392f0, the packs' LZ, is native: the same bytes on every block of three levels (some 9,400), 2.8 times faster.
 - Tried without effect: the engine's `cd.driveTime` off (the same sound length, the same leap of the EE clock in a load).

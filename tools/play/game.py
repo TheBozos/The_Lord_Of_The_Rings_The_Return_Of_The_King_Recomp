@@ -1,5 +1,5 @@
 """Runs the headless game with --remote and reads its memory. Windows only (ReadProcessMemory)."""
-import subprocess,ctypes,struct,os,sys,math
+import subprocess,ctypes,struct,os,sys,math,re
 from ctypes import wintypes as W
 R=os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','..')).replace('\\','/')+'/'
 B=dict(SELECT=1,L3=2,R3=4,START=8,UP=16,RIGHT=32,DOWN=64,LEFT=128,L2=256,R2=512,L1=1024,R1=2048,TRIANGLE=4096,CIRCLE=8192,CROSS=16384,SQUARE=32768)
@@ -20,8 +20,8 @@ class Game:
             l=s.p.stdout.readline()
             if not l: raise Dead('ended rc=%s: %s'%(s.p.wait(),' | '.join(s.lines[-8:])))
             l=l.decode('latin1').rstrip()
-            if l.startswith('@ '):
-                _,f,b=l.split(); s.f=int(f); s.base=int(b); return
+            a=re.search(r'@ (\d+) (\d{6,})$',l) # another thread's line can be cut by it
+            if a: s.f=int(a[1]); s.base=int(a[2]); return
             s.lines.append('%d %s'%(s.f,l)); 
             if s.log: s.log.write('%d %s\n'%(s.f,l)); s.log.flush()
     def rcwait(s):

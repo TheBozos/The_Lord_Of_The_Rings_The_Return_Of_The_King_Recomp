@@ -4,6 +4,9 @@ All notable changes for players. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Added
+- Light mist, a switch with the cheats (F2, and the game's own Options screen), off by default: thinner mist, smoke and dust, to see the ground on the Paths of the Dead and in the escape from them. The original game hides it in the same way.
+
 ## [0.1.2] - 2027-01-01
 
 ### Fixed

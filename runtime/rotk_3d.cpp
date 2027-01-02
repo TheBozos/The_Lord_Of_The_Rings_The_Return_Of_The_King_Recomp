@@ -2195,6 +2195,14 @@ namespace rotk
                     ids.insert(ids.end(), {particle | 1u, particle | 2u});
                 }
             }
+            // Light mist (rotk_cheats.cpp): the blended smoke thinned. What a level lays out (+0x84 bit 1) piles up by the hundred,
+            // 1,700 puffs at alpha 116 over the last bridges of Pat03, and hides the ground; the dust of falling rocks less so.
+            if (const uint32_t name = read32(rdram, s + 0xec) + 0x70; cheat(LightMist) && (alpha & 0xff) == 0x44 && std::memcmp(rdram + (name & kMask), "smoke", 5) == 0)
+            {
+                const float kept = read32(rdram, s + 0x84) & 2u ? 0.05f : 0.3f;
+                for (bozo::render::Vertex &v : triangles)
+                    v.rgba = (v.rgba & 0xffffffu) | static_cast<uint32_t>(static_cast<float>(v.rgba >> 24) * kept + 0.5f) << 24;
+            }
             if (triangles.empty())
                 return;
             // The menus' pointer goes with the port's rows (rotk_menu.cpp).
