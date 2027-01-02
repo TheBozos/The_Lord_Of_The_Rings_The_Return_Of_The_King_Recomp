@@ -334,6 +334,10 @@ asks for those volumes itself (`ROTK_VOICE_TRACE`), so this is taken to be the c
   and 144 frames a second, deaths and restarts late in four levels, states loaded from one level to another.
 - The flat pale mist of Pat01 is the game's: PCSX2 shows the same at the same place (-145, 4 to -131, -7). `ROTK_NO_GLOWS=1` leaves
   the particles out, to see what is under them.
+- A player's report on 0.1.2: no floor while fleeing in Pat03 (level 2). Their log (7,444 s, no unread file, no unknown mesh) rules the file
+  reading out there. On the bridges near the end ((-91, -33) to (-112, -36), the emitters `Mist01c` to `f`) the mist is a flat pale blue that hides
+  the ground; PCSX2 shows the same there, with its software renderer: the game's own. Scenery also whole in the port when level 15 goes on to
+  level 2, and in eight losses in a row at the level's start. Not looked at: losses at its later restart points, an AMD graphics card.
 - `DiscAhead` reads the disc image ahead of the stream into the system's cache. Its effect is not measured (a cold disc image).
 - 0x1392f0, the packs' LZ, is native: the same bytes on every block of three levels (some 9,400), 2.8 times faster.
 - Tried without effect: the engine's `cd.driveTime` off (the same sound length, the same leap of the EE clock in a load).
